@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Persistent player matchbox card collection and global leaderboard statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name on the leaderboard and multiplayer tables.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "totalCards": {
+          "type": "integer",
+          "description": "Total number of matchbox cards currently owned by the player."
+        },
+        "inventory": {
+          "type": "object",
+          "description": "Map of matchbox brand IDs (soni, chabi, ship, cycle, sher, rocket, patang, taj) to integer counts."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total matches won."
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total matches played."
+        },
+        "biggestLoot": {
+          "type": "integer",
+          "description": "Largest single pile of cards won in one match."
+        },
+        "villageCollected": {
+          "type": "integer",
+          "description": "Total cards found during 3D village exploration."
+        },
+        "winStreak": {
+          "type": "integer",
+          "description": "Current consecutive win streak."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "totalCards",
+        "inventory",
+        "wins",
+        "matchesPlayed",
+        "biggestLoot",
+        "villageCollected",
+        "winStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time multiplayer matchbox room state synchronized across web and Android APK clients.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique uppercase alphanumeric room invite code.",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Current room lifecycle phase.",
+          "enum": ["lobby", "playing", "finished"]
+        },
+        "ruleMode": {
+          "type": "string",
+          "description": "Selected matchbox rule variant.",
+          "enum": ["classic", "jhapat"]
+        },
+        "playerIds": {
+          "type": "array",
+          "description": "Ordered list of seated player UIDs (max 4)."
+        },
+        "players": {
+          "type": "object",
+          "description": "Map of UID to player seat state including displayName, cardCount, connected, seatIndex, and deck."
+        },
+        "currentTurnIndex": {
+          "type": "integer",
+          "description": "Index into playerIds for the current turn."
+        },
+        "centerPile": {
+          "type": "array",
+          "description": "Ordered stack of played cards in the center pile."
+        },
+        "matchWindowActive": {
+          "type": "boolean",
+          "description": "Whether a Snap Reflex match window is currently active."
+        },
+        "matchBrand": {
+          "type": "string",
+          "description": "Matched brand ID during an active Snap window, or null."
+        },
+        "lastEvent": {
+          "type": "object",
+          "description": "Latest room banner event metadata."
+        },
+        "winnerId": {
+          "type": "string",
+          "description": "UID of match winner, or null."
+        },
+        "winnerName": {
+          "type": "string",
+          "description": "Display name of match winner, or null."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "status",
+        "ruleMode",
+        "playerIds",
+        "players",
+        "currentTurnIndex",
+        "centerPile",
+        "matchWindowActive",
+        "matchBrand",
+        "lastEvent",
+        "winnerId",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomSignal": {
+      "title": "RoomSignal",
+      "description": "Ephemeral WebRTC SDP offer/answer and ICE candidate exchange scoped strictly between two seated players in a game room.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "description": "Recipient Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionEpoch": {
+          "type": "integer",
+          "description": "Monotonic signaling session counter for clean renegotiation."
+        },
+        "offerSdp": {
+          "type": "string",
+          "description": "Serialized WebRTC offer SDP string or null.",
+          "maxLength": 16000
+        },
+        "answerSdp": {
+          "type": "string",
+          "description": "Serialized WebRTC answer SDP string or null.",
+          "maxLength": 16000
+        },
+        "candidates": {
+          "type": "array",
+          "description": "Bounded list of serialized ICE candidate strings."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "fromUid",
+        "toUid",
+        "sessionEpoch",
+        "offerSdp",
+        "answerSdp",
+        "candidates",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Publicly readable leaderboard profile and matchbox inventory owned by userId (no PII stored)."
+    },
+    "/rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/GameRoom"
+      },
+      "description": "Real-time multiplayer game rooms joined by invite code."
+    },
+    "/rooms/{roomCode}/signals/{signalId}": {
+      "schema": {
+        "$ref": "#/entities/RoomSignal"
+      },
+      "description": "WebRTC peer signaling documents scoped strictly to active room participants."
+    }
+  }
+}

@@ -1,0 +1,298 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidInventory(inv) {
+      return inv is map
+        && inv.keys().hasAll(['soni', 'chabi', 'ship', 'cycle', 'sher', 'rocket', 'patang', 'taj'])
+        && inv.keys().hasOnly(['soni', 'chabi', 'ship', 'cycle', 'sher', 'rocket', 'patang', 'taj'])
+        && inv.soni is int && inv.soni >= 0 && inv.soni <= 100000
+        && inv.chabi is int && inv.chabi >= 0 && inv.chabi <= 100000
+        && inv.ship is int && inv.ship >= 0 && inv.ship <= 100000
+        && inv.cycle is int && inv.cycle >= 0 && inv.cycle <= 100000
+        && inv.sher is int && inv.sher >= 0 && inv.sher <= 100000
+        && inv.rocket is int && inv.rocket >= 0 && inv.rocket <= 100000
+        && inv.patang is int && inv.patang >= 0 && inv.patang <= 100000
+        && inv.taj is int && inv.taj >= 0 && inv.taj <= 100000;
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'totalCards', 'inventory',
+          'wins', 'matchesPlayed', 'biggestLoot', 'villageCollected',
+          'winStreak', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'totalCards', 'inventory',
+          'wins', 'matchesPlayed', 'biggestLoot', 'villageCollected',
+          'winStreak', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.totalCards is int && data.totalCards >= 0 && data.totalCards <= 800000
+        && isValidInventory(data.inventory)
+        && data.wins is int && data.wins >= 0 && data.wins <= 1000000
+        && data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 1000000
+        && data.biggestLoot is int && data.biggestLoot >= 0 && data.biggestLoot <= 100000
+        && data.villageCollected is int && data.villageCollected >= 0 && data.villageCollected <= 1000000
+        && data.winStreak is int && data.winStreak >= 0 && data.winStreak <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection check document used on client boot
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Publicly viewable leaderboard profiles (strictly zero PII)
+    match /players/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || resource.data.wins >= 0);
+      allow list: if resource.data.wins >= 0;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'totalCards', 'inventory',
+          'wins', 'matchesPlayed', 'biggestLoot',
+          'villageCollected', 'winStreak', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code', 'hostId', 'status', 'ruleMode', 'playerIds',
+          'players', 'currentTurnIndex', 'centerPile', 'matchWindowActive',
+          'matchBrand', 'lastEvent', 'winnerId', 'winnerName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostId', 'status', 'ruleMode', 'playerIds',
+          'players', 'currentTurnIndex', 'centerPile', 'matchWindowActive',
+          'matchBrand', 'lastEvent', 'winnerId', 'winnerName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.code is string
+        && data.code == roomCode
+        && data.code.size() >= 4
+        && data.code.size() <= 10
+        && data.code.matches('^[A-Z0-9]+$')
+        && isValidId(data.hostId)
+        && data.status in ['lobby', 'playing', 'finished']
+        && data.ruleMode in ['classic', 'jhapat']
+        && data.playerIds is list
+        && data.playerIds.size() >= 1
+        && data.playerIds.size() <= 4
+        && data.playerIds[0] is string
+        && data.playerIds[0].size() >= 1
+        && data.playerIds[0].size() <= 128
+        && data.players is map
+        && data.players.keys().size() >= 1
+        && data.players.keys().size() <= 4
+        && data.currentTurnIndex is int
+        && data.currentTurnIndex >= 0
+        && data.currentTurnIndex < 4
+        && data.centerPile is list
+        && data.centerPile.size() <= 400
+        && (data.centerPile.size() == 0 || data.centerPile[0] is map)
+        && data.matchWindowActive is bool
+        && (data.matchBrand == null || data.matchBrand in ['soni', 'chabi', 'ship', 'cycle', 'sher', 'rocket', 'patang', 'taj'])
+        && (
+          data.lastEvent == null || (
+            data.lastEvent is map
+            && data.lastEvent.keys().hasAll(['type', 'message', 'timestamp'])
+            && data.lastEvent.keys().hasOnly(['type', 'message', 'winnerId', 'winnerName', 'lootedCount', 'timestamp'])
+            && data.lastEvent.type is string
+            && data.lastEvent.type.size() <= 20
+            && data.lastEvent.message is string
+            && data.lastEvent.message.size() <= 200
+            && data.lastEvent.timestamp is int
+          )
+        )
+        && (data.winnerId == null || isValidId(data.winnerId))
+        && (data.winnerName == null || (data.winnerName is string && data.winnerName.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomSignal(data) {
+      return data.keys().hasAll([
+          'fromUid', 'toUid', 'sessionEpoch', 'offerSdp', 'answerSdp', 'candidates', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'toUid', 'sessionEpoch', 'offerSdp', 'answerSdp', 'candidates', 'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && data.fromUid == request.auth.uid
+        && isValidId(data.toUid)
+        && data.toUid != request.auth.uid
+        && data.sessionEpoch is int
+        && data.sessionEpoch >= 0
+        && data.sessionEpoch <= 9999999999999
+        && (data.offerSdp == null || (data.offerSdp is string && data.offerSdp.size() <= 16000))
+        && (data.answerSdp == null || (data.answerSdp is string && data.answerSdp.size() <= 16000))
+        && data.candidates is list
+        && data.candidates.size() <= 32
+        && (data.candidates.size() == 0 || (data.candidates[0] is string && data.candidates[0].size() <= 1024))
+        && data.updatedAt is timestamp;
+    }
+
+    // Real-time multiplayer rooms (lookup by invite code only; list disabled)
+    match /rooms/{roomCode} {
+      allow get: if isVerified() && isValidId(roomCode);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().hostId == request.auth.uid
+        && incoming().status == 'lobby'
+        && incoming().playerIds.size() == 1
+        && incoming().playerIds[0] == request.auth.uid
+        && incoming().players.keys().hasOnly([request.auth.uid])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(roomCode)
+        && isValidRoom(incoming(), roomCode)
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Join an open lobby
+          (
+            existing().status == 'lobby'
+            && !(request.auth.uid in existing().playerIds)
+            && existing().playerIds.size() < 4
+            && incoming().hostId == existing().hostId
+            && incoming().status == 'lobby'
+            && (request.auth.uid in incoming().playerIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerIds', 'players', 'lastEvent', 'updatedAt'
+            ])
+          )
+          // Action 2: Host configures rules, starts match, or triggers rematch
+          || (
+            existing().hostId == request.auth.uid
+            && (existing().status == 'lobby' || existing().status == 'finished')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ruleMode', 'status', 'players', 'currentTurnIndex',
+              'centerPile', 'matchWindowActive', 'matchBrand',
+              'lastEvent', 'winnerId', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 3: Seated member leaves lobby or syncs deck in lobby
+          || (
+            (request.auth.uid in existing().playerIds)
+            && existing().status == 'lobby'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'hostId', 'playerIds', 'players', 'lastEvent', 'updatedAt'
+            ])
+          )
+          // Action 4: Active seated player makes a move during playing state
+          || (
+            (request.auth.uid in existing().playerIds)
+            && existing().status == 'playing'
+            && incoming().hostId == existing().hostId
+            && incoming().playerIds == existing().playerIds
+            && incoming().ruleMode == existing().ruleMode
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'players', 'currentTurnIndex', 'centerPile',
+              'matchWindowActive', 'matchBrand', 'lastEvent',
+              'winnerId', 'winnerName', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(roomCode)
+        && existing().hostId == request.auth.uid
+        && existing().status == 'lobby';
+
+      // WebRTC P2P signaling subcollection scoped strictly to active room members
+      match /signals/{signalId} {
+        allow get: if isVerified()
+          && isValidId(roomCode)
+          && isValidId(signalId)
+          && (resource == null || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds);
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(roomCode)
+          && isValidId(signalId)
+          && isValidRoomSignal(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds)
+          && (incoming().toUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds);
+
+        allow update: if isVerified()
+          && isValidId(roomCode)
+          && isValidId(signalId)
+          && isValidRoomSignal(incoming())
+          && incoming().fromUid == existing().fromUid
+          && incoming().toUid == existing().toUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sessionEpoch', 'offerSdp', 'answerSdp', 'candidates', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds)
+          && (incoming().toUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds);
+
+        allow delete: if isVerified()
+          && isValidId(roomCode)
+          && isValidId(signalId)
+          && existing().fromUid == request.auth.uid;
+      }
+    }
+  }
+}

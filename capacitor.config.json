@@ -1,0 +1,16 @@
+{
+  "appId": "com.matchboxdeck.game",
+  "appName": "Matchbox Deck",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "hostname": "project-a9b53705-f329-4e88-bed.web.app",
+    "allowNavigation": [
+      "project-a9b53705-f329-4e88-bed.firebaseapp.com",
+      "accounts.google.com",
+      "*.google.com",
+      "*.googleapis.com",
+      "*.gstatic.com"
+    ]
+  }
+}

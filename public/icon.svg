@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0F4A33" />
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="#F59E0B" stroke-width="10" opacity="0.45" />
+  <g transform="rotate(-8 256 256)">
+    <rect x="132" y="96" width="220" height="304" rx="22" fill="#EBE2CE" stroke="#3D2417" stroke-width="10" />
+  </g>
+  <g transform="rotate(6 256 256)">
+    <rect x="158" y="106" width="220" height="304" rx="22" fill="#FFFDF7" stroke="#14181F" stroke-width="10" />
+    <rect x="180" y="130" width="176" height="256" rx="14" fill="#D9381E" />
+    <circle cx="268" cy="242" r="56" fill="#F59E0B" />
+    <polygon points="268,196 281,229 316,229 288,250 299,284 268,263 237,284 248,250 220,229 255,229" fill="#14181F" />
+    <rect x="196" y="332" width="144" height="32" rx="8" fill="#14181F" />
+    <text x="268" y="355" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="22" fill="#FFFDF7" letter-spacing="2">DECK</text>
+  </g>
+</svg>

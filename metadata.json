@@ -1,0 +1,6 @@
+{
+  "name": "Matchbox Deck — Cards & 3D Village",
+  "description": "Collectible matchbox card game with real-stake Match-to-Win rounds, real-time online multiplayer rooms, 3D village card exploration, and global leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

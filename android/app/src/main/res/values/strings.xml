@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Matchbox Deck</string>
+    <string name="title_activity_main">Matchbox Deck</string>
+    <string name="package_name">com.matchboxdeck.game</string>
+    <string name="custom_url_scheme">com.matchboxdeck.game</string>
+</resources>
