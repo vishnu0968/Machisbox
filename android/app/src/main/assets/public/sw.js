@@ -90,7 +90,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "84ac763764d429761fce679fbce184d3"
   }, {
     "url": "index.html",
-    "revision": "e76fc227f716346ad7449274c0d887d3"
+    "revision": "f1b857d68eda74628b8ba4bbd3d3e6ea"
   }, {
     "url": "icon.svg",
     "revision": "8112aed5b53f54f08bed8a6a13bfb5df"
@@ -98,10 +98,73 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "a2f5de28f5de5f432a13e3b9db58dfca"
   }, {
-    "url": "assets/index-Dw7kTVbs.css",
+    "url": "assets/index-CDFh9FbY.css",
     "revision": null
   }, {
-    "url": "assets/index-BpTYsru1.js",
+    "url": "assets/index-BhqstMJS.js",
+    "revision": null
+  }, {
+    "url": "assets/cards/vijay_white.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/vijay_red.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/vijay_raj.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/special_flame.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/patang_kite.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/nandi_yellow.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/nandi_red.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/mechanic_wrench.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/maa_safety.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/juice_berry.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/ice_cream_orange.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/ice_cream_blue.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/ginni_skier.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/ginni_murga.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/fortune_extra.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/deep_diya.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/cycle_green.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/coolie_yellow.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/coolie_blue.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/bilal_kitchen.jpg",
+    "revision": null
+  }, {
+    "url": "assets/cards/asvam_horses.jpg",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
@@ -140,6 +203,15 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 10,
       maxAgeSeconds: 31536000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
+  workbox.registerRoute(/\/models\/.*\.glb$/i, new workbox.CacheFirst({
+    "cacheName": "glb-models-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 10,
+      maxAgeSeconds: 2592000
     }), new workbox.CacheableResponsePlugin({
       statuses: [0, 200]
     })]
