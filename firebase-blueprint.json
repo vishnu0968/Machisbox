@@ -20,11 +20,11 @@
         },
         "totalCards": {
           "type": "integer",
-          "description": "Total number of matchbox cards currently owned by the player."
+          "description": "Total number of matchbox cards currently owned by the player (up to 2,100,000 across 21 brands)."
         },
         "inventory": {
           "type": "object",
-          "description": "Map of matchbox brand IDs (soni, chabi, ship, cycle, sher, rocket, patang, taj) to integer counts."
+          "description": "Map of all 21 matchbox brand IDs (9 Common: nandi_red, nandi_yellow, ice_cream_blue, ice_cream_orange, patang_kite, vijay_red, vijay_white, ginni_murga, ginni_skier; 12 Rare: maa_safety, cycle_green, coolie_blue, fortune_extra, vijay_raj, asvam_horses, juice_berry, coolie_yellow, special_flame, deep_diya, bilal_kitchen, mechanic_wrench) to integer counts."
         },
         "wins": {
           "type": "integer",
@@ -98,7 +98,11 @@
         "ruleMode": {
           "type": "string",
           "description": "Selected matchbox rule variant.",
-          "enum": ["classic", "jhapat"]
+          "enum": ["classic", "memory"]
+        },
+        "cardsPerPlayer": {
+          "type": "integer",
+          "description": "Cards staked per player for Memory Guess mode (5 to 30, default 15)."
         },
         "playerIds": {
           "type": "array",
@@ -118,15 +122,19 @@
         },
         "matchWindowActive": {
           "type": "boolean",
-          "description": "Whether a Snap Reflex match window is currently active."
+          "description": "Unused legacy flag kept false for schema stability."
         },
         "matchBrand": {
           "type": "string",
-          "description": "Matched brand ID during an active Snap window, or null."
+          "description": "Matched brand ID or null."
+        },
+        "memoryState": {
+          "type": "object",
+          "description": "Active Memory Guess board state (reveal, ask, guess, result phases) or null in Classic mode."
         },
         "lastEvent": {
           "type": "object",
-          "description": "Latest room banner event metadata."
+          "description": "Latest room banner event metadata including optional actorId, actorName, previousCardByName, matchedBrand, and lootedCount for pair reveal showcase."
         },
         "winnerId": {
           "type": "string",
@@ -152,12 +160,14 @@
         "hostId",
         "status",
         "ruleMode",
+        "cardsPerPlayer",
         "playerIds",
         "players",
         "currentTurnIndex",
         "centerPile",
         "matchWindowActive",
         "matchBrand",
+        "memoryState",
         "lastEvent",
         "winnerId",
         "winnerName",
@@ -217,6 +227,139 @@
         "candidates",
         "updatedAt"
       ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Mutual player friendship and friend request state keyed canonically by sorted pairId uid1__uid2.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Canonical pair ID uid1__uid2.",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid1": {
+          "type": "string",
+          "description": "Lexicographically smaller Player ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid2": {
+          "type": "string",
+          "description": "Lexicographically larger Player ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "users": {
+          "type": "array",
+          "description": "Ordered 2-element array [uid1, uid2] for array-contains friend lookups."
+        },
+        "names": {
+          "type": "object",
+          "description": "Map of uid1 and uid2 to their public display names."
+        },
+        "requestedBy": {
+          "type": "string",
+          "description": "Player ID that initiated the friend request."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"],
+          "description": "Friendship status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid1",
+        "uid2",
+        "users",
+        "names",
+        "requestedBy",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomInvite": {
+      "title": "RoomInvite",
+      "description": "Direct 1-tap room invitation sent by a room host to a friend, keyed by roomCode__toUid.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Canonical invite ID roomCode__toUid.",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Target game room code.",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "description": "Host Player ID sending the invitation."
+        },
+        "fromName": {
+          "type": "string",
+          "description": "Sender display name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "toUid": {
+          "type": "string",
+          "description": "Invited friend Player ID."
+        },
+        "toName": {
+          "type": "string",
+          "description": "Invited friend display name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "ruleMode": {
+          "type": "string",
+          "enum": ["classic", "memory"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "roomCode",
+        "fromUid",
+        "fromName",
+        "toUid",
+        "toName",
+        "ruleMode",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -237,6 +380,18 @@
         "$ref": "#/entities/RoomSignal"
       },
       "description": "WebRTC peer signaling documents scoped strictly to active room participants."
+    },
+    "/friendships/{pairId}": {
+      "schema": {
+        "$ref": "#/entities/Friendship"
+      },
+      "description": "Player friend requests and mutual accepted friendships keyed by uid1__uid2."
+    },
+    "/roomInvites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/RoomInvite"
+      },
+      "description": "Live 1-tap room invites sent by room hosts to friends keyed by roomCode__toUid."
     }
   }
 }

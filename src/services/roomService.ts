@@ -9,11 +9,12 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
-  BRAND_MAP,
   type CardInventory,
   deckToInventory,
   inventoryToShuffledDeck,
   type MatchboxBrandId,
+  type MemoryBoardCard,
+  type MemoryGameState,
   normalizeInventory,
   type PlayedCardEntry,
   type PublicRoomState,
@@ -21,13 +22,13 @@ import {
   type RoomPlayer,
   type RuleMode,
   shuffleArray,
+  BRAND_MAP,
 } from '../shared/matchbox';
 import {
   type PlayDeltaPacket,
   type RoomDocState,
   type RoomPlayerRecord,
   RoomP2PSession,
-  type SlapDeltaPacket,
 } from './p2pRoomSync';
 
 interface FirestoreRoomPlayer extends RoomPlayerRecord {}
@@ -77,6 +78,24 @@ function nextMonotonicTimestamp(prevTs: number | undefined): number {
   return Math.max(Date.now(), (prevTs || 0) + 1);
 }
 
+function cloneMemoryState(ms: MemoryGameState | null | undefined): MemoryGameState | null {
+  if (!ms) return null;
+  return {
+    phase: ms.phase,
+    cardsPerPlayer: ms.cardsPerPlayer,
+    revealEndsAt: ms.revealEndsAt,
+    board: Array.isArray(ms.board) ? ms.board.map((c) => ({ ...c })) : [],
+    askerIndex: ms.askerIndex,
+    guesserIndex: ms.guesserIndex,
+    selectedCardIdx: ms.selectedCardIdx ?? null,
+    guessedBrand: ms.guessedBrand ?? null,
+    lastWasCorrect: ms.lastWasCorrect ?? null,
+    lastWinnerId: ms.lastWinnerId ?? null,
+    lastWinnerName: ms.lastWinnerName ?? null,
+    scores: { ...(ms.scores || {}) },
+  };
+}
+
 function cloneRoomDoc(docData: RoomDocState): FirestoreRoomDoc {
   const playersCopy: Record<string, FirestoreRoomPlayer> = {};
   for (const key of Object.keys(docData.players)) {
@@ -92,13 +111,15 @@ function cloneRoomDoc(docData: RoomDocState): FirestoreRoomDoc {
     code: docData.code,
     hostId: docData.hostId,
     status: docData.status,
-    ruleMode: docData.ruleMode,
+    ruleMode: docData.ruleMode === 'memory' ? 'memory' : 'classic',
+    cardsPerPlayer: typeof docData.cardsPerPlayer === 'number' ? docData.cardsPerPlayer : 15,
     playerIds: [...docData.playerIds],
     players: playersCopy,
     currentTurnIndex: docData.currentTurnIndex,
     centerPile: docData.centerPile.map((c) => ({ ...c })),
-    matchWindowActive: docData.matchWindowActive,
-    matchBrand: docData.matchBrand,
+    matchWindowActive: Boolean(docData.matchWindowActive),
+    matchBrand: docData.matchBrand ?? null,
+    memoryState: cloneMemoryState(docData.memoryState),
     lastEvent: docData.lastEvent ? { ...docData.lastEvent } : null,
     winnerId: docData.winnerId,
     winnerName: docData.winnerName,
@@ -133,12 +154,14 @@ function toPublicState(data: RoomDocState, myUid: string): RoomSnapshotResult {
       code: data.code,
       hostId: data.hostId,
       status: data.status,
-      ruleMode: data.ruleMode,
+      ruleMode: data.ruleMode === 'memory' ? 'memory' : 'classic',
+      cardsPerPlayer: typeof data.cardsPerPlayer === 'number' ? data.cardsPerPlayer : 15,
       players: orderedPlayers,
       currentTurnIndex: data.currentTurnIndex,
       centerPile: data.centerPile.slice(-18),
-      matchWindowActive: data.matchWindowActive,
-      matchBrand: data.matchBrand,
+      matchWindowActive: Boolean(data.matchWindowActive),
+      matchBrand: data.matchBrand ?? null,
+      memoryState: cloneMemoryState(data.memoryState),
       lastEvent: data.lastEvent,
       winnerId: data.winnerId,
       winnerName: data.winnerName,
@@ -174,6 +197,11 @@ function checkVictory(room: RoomDocState, ts: number): boolean {
       champ.cardCount = champ.deck.length;
       room.centerPile = [];
     }
+    const prevMatchEvent = room.lastEvent?.type === 'match' ? room.lastEvent : null;
+    const matchedBrand = prevMatchEvent?.matchedBrand;
+    const matchInfoText = matchedBrand
+      ? ` by matching ${BRAND_MAP[matchedBrand].name} (+${prevMatchEvent?.lootedCount || 0} cards)`
+      : '';
     room.status = 'finished';
     room.matchWindowActive = false;
     room.matchBrand = null;
@@ -181,9 +209,18 @@ function checkVictory(room: RoomDocState, ts: number): boolean {
     room.winnerName = champ.name.slice(0, 40);
     room.lastEvent = {
       type: 'win',
-      message: `${champ.name} won the match with ${champ.deck.length} cards!`.slice(0, 200),
+      message: `${champ.name} won the match${matchInfoText} with ${champ.deck.length} cards!`.slice(0, 200),
       winnerId: champ.id,
       winnerName: champ.name.slice(0, 40),
+      ...(prevMatchEvent?.actorId ? { actorId: prevMatchEvent.actorId } : {}),
+      ...(prevMatchEvent?.actorName ? { actorName: prevMatchEvent.actorName } : {}),
+      ...(prevMatchEvent?.previousCardByName
+        ? { previousCardByName: prevMatchEvent.previousCardByName }
+        : {}),
+      ...(matchedBrand ? { matchedBrand } : {}),
+      ...(prevMatchEvent?.lootedCount !== undefined
+        ? { lootedCount: prevMatchEvent.lootedCount }
+        : {}),
       timestamp: ts,
     };
     return true;
@@ -210,6 +247,8 @@ function awardPile(
   winner: FirestoreRoomPlayer,
   reason: string,
   ts: number,
+  matchedBrand?: MatchboxBrandId,
+  previousCardByName?: string,
 ): void {
   const wonCards = room.centerPile.map((c) => c.brand);
   const lootCount = wonCards.length;
@@ -223,6 +262,10 @@ function awardPile(
     message: reason.slice(0, 200),
     winnerId: winner.id,
     winnerName: winner.name.slice(0, 40),
+    actorId: winner.id,
+    actorName: winner.name.slice(0, 40),
+    ...(previousCardByName ? { previousCardByName: previousCardByName.slice(0, 40) } : {}),
+    ...(matchedBrand ? { matchedBrand } : {}),
     lootedCount: lootCount,
     timestamp: ts,
   };
@@ -254,10 +297,7 @@ function applyPlayCardMutation(
     offsetY: number;
   },
 ): PlayMutationResult {
-  if (room.status !== 'playing') return { changed: false };
-  if (room.matchWindowActive && room.ruleMode === 'jhapat') {
-    return { changed: false, error: 'Card matched! Hit SNAP first!' };
-  }
+  if (room.status !== 'playing' || room.ruleMode !== 'classic') return { changed: false };
 
   const turnUid = room.playerIds[room.currentTurnIndex];
   if (turnUid !== uid) return { changed: false };
@@ -268,14 +308,13 @@ function applyPlayCardMutation(
   const popped = actor.deck.shift()!;
   const brand = forced ? forced.brand : popped;
   if (forced && popped !== forced.brand) {
-    // Re-align if local deck drifted
     return { changed: false };
   }
   actor.cardCount = actor.deck.length;
 
-  const rotation = forced ? forced.rotation : Math.round((Math.random() - 0.5) * 26);
-  const offsetX = forced ? forced.offsetX : Math.round((Math.random() - 0.5) * 14);
-  const offsetY = forced ? forced.offsetY : Math.round((Math.random() - 0.5) * 12);
+  const rotation = 0;
+  const offsetX = 0;
+  const offsetY = 0;
 
   const prevTop =
     room.centerPile.length > 0 ? room.centerPile[room.centerPile.length - 1] : null;
@@ -297,27 +336,22 @@ function applyPlayCardMutation(
   const brandName = BRAND_MAP[brand].name;
 
   if (isMatch) {
-    if (room.ruleMode === 'classic') {
-      const looted = room.centerPile.length;
-      awardPile(
-        room,
-        actor,
-        `MATCH! ${actor.name} paired ${brandName} and swept ${looted} cards!`,
-        ts,
-      );
-    } else {
-      room.matchWindowActive = true;
-      room.matchBrand = brand;
-      room.lastEvent = {
-        type: 'match',
-        message: `MATCHED ${brandName}! Tap SNAP now!`.slice(0, 200),
-        timestamp: ts,
-      };
-    }
+    const prevOwnerName = prevTop.playedByName.slice(0, 40);
+    const looted = room.centerPile.length;
+    awardPile(
+      room,
+      actor,
+      `MATCH! ${actor.name} matched ${prevOwnerName}'s ${brandName} and swept ${looted} cards!`,
+      ts,
+      brand,
+      prevOwnerName,
+    );
   } else {
     room.lastEvent = {
       type: 'play',
       message: `${actor.name} played ${brandName}`.slice(0, 200),
+      actorId: actor.id,
+      actorName: actor.name.slice(0, 40),
       timestamp: ts,
     };
     if (!checkVictory(room, ts)) {
@@ -328,56 +362,218 @@ function applyPlayCardMutation(
   return { changed: true, brand, ts, rotation, offsetX, offsetY };
 }
 
-function applySlapMutation(
+function applyMemoryHideMutation(room: RoomDocState, _uid: string): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'memory' || !room.memoryState) {
+    return { changed: false };
+  }
+  const ms = room.memoryState;
+  if (ms.phase !== 'reveal') return { changed: false };
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  ms.phase = 'ask';
+  ms.selectedCardIdx = null;
+  ms.guessedBrand = null;
+  ms.lastWasCorrect = null;
+  ms.board = ms.board.map((c) => ({ ...c, faceUp: false }));
+  room.currentTurnIndex = ms.askerIndex;
+
+  const asker = room.players[room.playerIds[ms.askerIndex]];
+  const guesser = room.players[room.playerIds[ms.guesserIndex]];
+  room.lastEvent = {
+    type: 'info',
+    message: `Cards flipped! ${asker?.name || 'Asker'} taps a card to test ${guesser?.name || 'Opponent'}.`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyMemoryAskMutation(
   room: RoomDocState,
   uid: string,
-  forcedTs?: number,
-): { changed: boolean; ts?: number } {
-  if (room.status !== 'playing' || room.ruleMode !== 'jhapat') return { changed: false };
-  const actor = room.players[uid];
-  if (!actor) return { changed: false };
-
-  const ts = forcedTs ?? nextMonotonicTimestamp(room.lastEvent?.timestamp);
-
-  if (room.matchWindowActive) {
-    const looted = room.centerPile.length;
-    const matchedName = room.matchBrand ? BRAND_MAP[room.matchBrand].name : 'CARD';
-    awardPile(
-      room,
-      actor,
-      `SNAP! ${actor.name} reacted fastest and won ${looted} ${matchedName} cards!`,
-      ts,
-    );
-  } else {
-    const penaltyCount = Math.min(2, actor.deck.length);
-    for (let i = 0; i < penaltyCount; i++) {
-      const penaltyCard = actor.deck.shift()!;
-      if (room.centerPile.length >= 400) {
-        room.centerPile.pop();
-      }
-      room.centerPile.unshift({
-        uid: `pen_${ts}_${i}`,
-        brand: penaltyCard,
-        playedById: actor.id,
-        playedByName: actor.name,
-        rotation: Math.round((Math.random() - 0.5) * 20),
-        offsetX: Math.round((Math.random() - 0.5) * 10),
-        offsetY: Math.round((Math.random() - 0.5) * 10),
-      });
-    }
-    actor.cardCount = actor.deck.length;
-    room.lastEvent = {
-      type: 'penalty',
-      message: `False snap! ${actor.name} lost ${penaltyCount} penalty cards to the pile.`.slice(
-        0,
-        200,
-      ),
-      timestamp: ts,
-    };
-    checkVictory(room, ts);
+  cardIdx: number,
+): { changed: boolean; error?: string } {
+  if (room.status !== 'playing' || room.ruleMode !== 'memory' || !room.memoryState) {
+    return { changed: false };
+  }
+  const ms = room.memoryState;
+  if (ms.phase !== 'ask') return { changed: false };
+  const askerUid = room.playerIds[ms.askerIndex];
+  if (askerUid !== uid) return { changed: false };
+  const card = ms.board[cardIdx];
+  if (!card || card.claimedById !== null) {
+    return { changed: false, error: 'Pick an unclaimed face-down card.' };
   }
 
-  return { changed: true, ts };
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  ms.selectedCardIdx = cardIdx;
+  ms.guessedBrand = null;
+  ms.lastWasCorrect = null;
+  ms.phase = 'guess';
+  room.currentTurnIndex = ms.guesserIndex;
+
+  const asker = room.players[askerUid];
+  const guesser = room.players[room.playerIds[ms.guesserIndex]];
+  room.lastEvent = {
+    type: 'play',
+    actorId: uid,
+    actorName: (asker?.name || 'Player').slice(0, 40),
+    message: `${asker?.name || 'Asker'} pointed at Card #${cardIdx + 1}: "${guesser?.name || 'Opponent'}, ye kaunsa card hai?"`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyMemoryGuessMutation(
+  room: RoomDocState,
+  uid: string,
+  guessedBrand: MatchboxBrandId,
+): { changed: boolean; error?: string } {
+  if (room.status !== 'playing' || room.ruleMode !== 'memory' || !room.memoryState) {
+    return { changed: false };
+  }
+  const ms = room.memoryState;
+  if (ms.phase !== 'guess' || ms.selectedCardIdx === null) return { changed: false };
+  const guesserUid = room.playerIds[ms.guesserIndex];
+  if (guesserUid !== uid) return { changed: false };
+
+  const card = ms.board[ms.selectedCardIdx];
+  if (!card || card.claimedById !== null) return { changed: false };
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  const askerUid = room.playerIds[ms.askerIndex];
+  const asker = room.players[askerUid];
+  const guesser = room.players[guesserUid];
+  const wasCorrect = card.brand === guessedBrand;
+  const roundWinnerId = wasCorrect ? guesserUid : askerUid;
+  const roundWinner = room.players[roundWinnerId];
+  if (!roundWinner) return { changed: false };
+
+  card.faceUp = true;
+  card.claimedById = roundWinnerId;
+  roundWinner.deck.push(card.brand);
+  roundWinner.cardCount = roundWinner.deck.length;
+  ms.scores = {
+    ...ms.scores,
+    [roundWinnerId]: (ms.scores[roundWinnerId] || 0) + 1,
+  };
+  ms.guessedBrand = guessedBrand;
+  ms.lastWasCorrect = wasCorrect;
+  ms.lastWinnerId = roundWinnerId;
+  ms.lastWinnerName = roundWinner.name.slice(0, 40);
+
+  const actualName = BRAND_MAP[card.brand].name;
+  const guessName = BRAND_MAP[guessedBrand].name;
+  const remaining = ms.board.filter((c) => c.claimedById === null).length;
+
+  if (remaining === 0) {
+    ms.phase = 'result';
+    let bestScore = -1;
+    let leaders: string[] = [];
+    for (const pid of room.playerIds) {
+      const sc = ms.scores[pid] || 0;
+      if (sc > bestScore) {
+        bestScore = sc;
+        leaders = [pid];
+      } else if (sc === bestScore) {
+        leaders.push(pid);
+      }
+    }
+
+    room.status = 'finished';
+    if (leaders.length === 1) {
+      const champ = room.players[leaders[0]];
+      room.winnerId = champ.id;
+      room.winnerName = champ.name.slice(0, 40);
+      room.lastEvent = {
+        type: 'win',
+        winnerId: champ.id,
+        winnerName: champ.name.slice(0, 40),
+        actorId: roundWinnerId,
+        actorName: roundWinner.name.slice(0, 40),
+        matchedBrand: card.brand,
+        lootedCount: bestScore,
+        message: `${champ.name} won Memory Guess (${bestScore}/${ms.board.length} cards)!`.slice(
+          0,
+          200,
+        ),
+        timestamp: ts,
+      };
+    } else {
+      room.winnerId = null;
+      room.winnerName = 'Draw';
+      room.lastEvent = {
+        type: 'win',
+        actorId: roundWinnerId,
+        actorName: roundWinner.name.slice(0, 40),
+        matchedBrand: card.brand,
+        lootedCount: bestScore,
+        message: `Memory Guess Draw! ${bestScore} cards each.`.slice(0, 200),
+        timestamp: ts,
+      };
+    }
+  } else {
+    ms.phase = 'result';
+    room.lastEvent = {
+      type: 'match',
+      actorId: roundWinnerId,
+      actorName: roundWinner.name.slice(0, 40),
+      winnerId: roundWinnerId,
+      winnerName: roundWinner.name.slice(0, 40),
+      matchedBrand: card.brand,
+      lootedCount: 1,
+      message: wasCorrect
+        ? `SAHI JAWAB! ${guesser?.name || 'Opponent'} guessed ${actualName} & won it!`
+        : `GALAT! Guessed ${guessName}, real card was ${actualName} -> Goes to ${asker?.name || 'Asker'}!`.slice(
+            0,
+            200,
+          ),
+      timestamp: ts,
+    };
+  }
+
+  return { changed: true };
+}
+
+function applyMemoryNextTurnMutation(room: RoomDocState): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'memory' || !room.memoryState) {
+    return { changed: false };
+  }
+  const ms = room.memoryState;
+  if (ms.phase !== 'result') return { changed: false };
+
+  const remaining = ms.board.filter((c) => c.claimedById === null).length;
+  if (remaining === 0) return { changed: false };
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  const totalSeats = room.playerIds.length;
+  const nextAskerIdx = ms.guesserIndex % totalSeats;
+  const nextGuesserIdx = (nextAskerIdx + 1) % totalSeats;
+
+  ms.phase = 'ask';
+  ms.askerIndex = nextAskerIdx;
+  ms.guesserIndex = nextGuesserIdx;
+  ms.selectedCardIdx = null;
+  ms.guessedBrand = null;
+  ms.lastWasCorrect = null;
+  room.currentTurnIndex = nextAskerIdx;
+
+  const nextAsker = room.players[room.playerIds[nextAskerIdx]];
+  const nextGuesser = room.players[room.playerIds[nextGuesserIdx]];
+  room.lastEvent = {
+    type: 'info',
+    message: `Turn swap! ${nextAsker?.name || 'Next'} asks ${nextGuesser?.name || 'Opponent'} now.`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
 }
 
 async function writePlayingStateUpdate(room: RoomDocState): Promise<void> {
@@ -389,6 +585,7 @@ async function writePlayingStateUpdate(room: RoomDocState): Promise<void> {
     centerPile: room.centerPile,
     matchWindowActive: room.matchWindowActive,
     matchBrand: room.matchBrand,
+    memoryState: room.memoryState,
     lastEvent: room.lastEvent,
     winnerId: room.winnerId,
     winnerName: room.winnerName,
@@ -448,26 +645,17 @@ function publishHostDeltaPlay(
   scheduleHostCheckpoint(ctrl, critical);
 }
 
-function publishHostDeltaSlap(
-  ctrl: ActiveRoomController,
-  nextDoc: FirestoreRoomDoc,
-  actorUid: string,
-  ts: number,
-): void {
+function publishHostFullState(ctrl: ActiveRoomController, nextDoc: FirestoreRoomDoc): void {
   ctrl.latestDoc = nextDoc;
   ctrl.latestEventTs = Math.max(ctrl.latestEventTs, nextDoc.lastEvent?.timestamp || 0);
   ctrl.p2pSeq += 1;
-
   ctrl.emit(toPublicState(nextDoc, ctrl.myUid));
-
-  const packet: SlapDeltaPacket = {
-    type: 'ds',
-    s: ctrl.p2pSeq,
-    u: actorUid,
-    ts,
-  };
-  ctrl.p2p.broadcastDelta(packet);
-  scheduleHostCheckpoint(ctrl, true);
+  ctrl.p2p.broadcastState(ctrl.p2pSeq, toWireDoc(nextDoc));
+  const critical =
+    nextDoc.status === 'finished' ||
+    nextDoc.memoryState?.phase === 'ask' ||
+    nextDoc.memoryState?.phase === 'result';
+  scheduleHostCheckpoint(ctrl, critical);
 }
 
 export async function createOnlineRoom(params: {
@@ -475,11 +663,14 @@ export async function createOnlineRoom(params: {
   playerName: string;
   inventory: CardInventory;
   ruleMode: RuleMode;
+  cardsPerPlayer?: number;
 }): Promise<string> {
   const deck = inventoryToShuffledDeck(normalizeInventory(params.inventory));
   if (deck.length < 1) {
     throw new Error('Your deck is empty. Search the 3D Village to collect cards first.');
   }
+
+  const stakeCount = Math.max(5, Math.min(30, Math.floor(params.cardsPerPlayer ?? 15)));
 
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = makeRandomCode();
@@ -504,7 +695,8 @@ export async function createOnlineRoom(params: {
         code,
         hostId: params.uid,
         status: 'lobby',
-        ruleMode: params.ruleMode === 'jhapat' ? 'jhapat' : 'classic',
+        ruleMode: params.ruleMode === 'memory' ? 'memory' : 'classic',
+        cardsPerPlayer: stakeCount,
         playerIds: [params.uid],
         players: {
           [params.uid]: seat,
@@ -513,6 +705,7 @@ export async function createOnlineRoom(params: {
         centerPile: [],
         matchWindowActive: false,
         matchBrand: null,
+        memoryState: null,
         lastEvent: {
           type: 'info',
           message: `Room ${code} created. Share the code with friends.`,
@@ -665,39 +858,33 @@ export function subscribeOnlineRoom(
       ctrl.p2pSeq = delta.s;
       ctrl.emit(toPublicState(working, myUid));
     },
-    onSlapDeltaFromHost: (delta) => {
-      if (!ctrl.latestDoc || !ctrl.hasP2PBaseline || delta.s !== ctrl.p2pSeq + 1) {
-        if (delta.s > ctrl.p2pSeq) {
-          ctrl.p2p.requestResync(ctrl.p2pSeq);
-        }
-        return;
-      }
-      const working = cloneRoomDoc(ctrl.latestDoc);
-      const res = applySlapMutation(working, delta.u, delta.ts);
-      if (!res.changed) {
-        ctrl.p2p.requestResync(ctrl.p2pSeq);
-        return;
-      }
-      ctrl.latestDoc = working;
-      ctrl.latestEventTs = Math.max(ctrl.latestEventTs, delta.ts);
-      ctrl.p2pSeq = delta.s;
-      ctrl.emit(toPublicState(working, myUid));
-    },
     onResyncRequestedByGuest: (guestUid) => {
       if (!ctrl.latestDoc || ctrl.latestDoc.hostId !== myUid) return;
       ctrl.p2p.broadcastState(ctrl.p2pSeq, toWireDoc(ctrl.latestDoc), guestUid);
     },
-    onActionFromGuest: (fromUid, action) => {
+    onActionFromGuest: (fromUid, action, _reqId, payload) => {
       if (!ctrl.latestDoc || ctrl.latestDoc.hostId !== myUid) return;
       const working = cloneRoomDoc(ctrl.latestDoc);
       if (action === 'play_card') {
         const res = applyPlayCardMutation(working, fromUid);
         if (!res.changed) return;
         publishHostDeltaPlay(ctrl, working, fromUid, res);
-      } else if (action === 'slap') {
-        const res = applySlapMutation(working, fromUid);
-        if (!res.changed || res.ts === undefined) return;
-        publishHostDeltaSlap(ctrl, working, fromUid, res.ts);
+      } else if (action === 'memory_hide') {
+        const res = applyMemoryHideMutation(working, fromUid);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'memory_ask' && typeof payload?.cardIdx === 'number') {
+        const res = applyMemoryAskMutation(working, fromUid, payload.cardIdx);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'memory_guess' && payload?.brand) {
+        const res = applyMemoryGuessMutation(working, fromUid, payload.brand);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'memory_next') {
+        const res = applyMemoryNextTurnMutation(working);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
       }
     },
     onChannelStateChange: () => {
@@ -826,6 +1013,7 @@ export async function setOnlineRuleMode(
   code: string,
   uid: string,
   ruleMode: RuleMode,
+  cardsPerPlayer?: number,
 ): Promise<void> {
   const roomRef = doc(db, 'rooms', code);
   await runTransaction(db, async (tx) => {
@@ -833,8 +1021,32 @@ export async function setOnlineRuleMode(
     if (!snap.exists()) return;
     const room = snap.data() as FirestoreRoomDoc;
     if (room.hostId !== uid || room.status !== 'lobby') return;
+    const nextStake =
+      cardsPerPlayer !== undefined
+        ? Math.max(5, Math.min(30, Math.floor(cardsPerPlayer)))
+        : room.cardsPerPlayer || 15;
     tx.update(roomRef, {
-      ruleMode: ruleMode === 'jhapat' ? 'jhapat' : 'classic',
+      ruleMode: ruleMode === 'memory' ? 'memory' : 'classic',
+      cardsPerPlayer: nextStake,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function setOnlineCardsPerPlayer(
+  code: string,
+  uid: string,
+  cardsPerPlayer: number,
+): Promise<void> {
+  const roomRef = doc(db, 'rooms', code);
+  const clamped = Math.max(5, Math.min(30, Math.floor(cardsPerPlayer)));
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as FirestoreRoomDoc;
+    if (room.hostId !== uid || room.status !== 'lobby') return;
+    tx.update(roomRef, {
+      cardsPerPlayer: clamped,
       updatedAt: serverTimestamp(),
     });
   });
@@ -861,6 +1073,34 @@ export async function syncOnlineInventory(
         ...seat,
         deck,
         cardCount: deck.length,
+      },
+    };
+    tx.update(roomRef, {
+      players: nextPlayers,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function updateOnlineLobbyName(
+  code: string,
+  uid: string,
+  playerName: string,
+): Promise<void> {
+  const roomRef = doc(db, 'rooms', code);
+  const cleanName = sanitizeDisplayName(playerName);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as FirestoreRoomDoc;
+    if (room.status !== 'lobby') return;
+    const seat = room.players[uid];
+    if (!seat || seat.name === cleanName) return;
+    const nextPlayers = {
+      ...room.players,
+      [uid]: {
+        ...seat,
+        name: cleanName,
       },
     };
     tx.update(roomRef, {
@@ -899,38 +1139,94 @@ export async function startOnlineMatch(code: string, uid: string): Promise<void>
       }
     }
 
-    const firstIdx = Math.max(
-      0,
-      room.playerIds.findIndex((id) => (nextPlayers[id]?.deck.length || 0) > 0),
-    );
-    const firstName = nextPlayers[room.playerIds[firstIdx]]?.name || 'Player';
     const ts = nextMonotonicTimestamp(
       Math.max(room.lastEvent?.timestamp || 0, ctrl?.latestEventTs || 0),
     );
 
+    let nextMemoryState: MemoryGameState | null = null;
+    let firstIdx = Math.max(
+      0,
+      room.playerIds.findIndex((id) => (nextPlayers[id]?.deck.length || 0) > 0),
+    );
+    let bannerMsg = `Match started! ${nextPlayers[room.playerIds[firstIdx]]?.name || 'Player'} plays first.`;
+    const roomStake = Math.max(5, Math.min(30, room.cardsPerPlayer || 15));
+
+    if (room.ruleMode === 'memory') {
+      const minDeck = Math.min(
+        ...room.playerIds.map((id) => nextPlayers[id]?.deck.length || 0),
+      );
+      if (minDeck < 5) {
+        throw new Error(
+          'Each player needs at least 5 cards for Memory Guess. Search the 3D Village to collect more cards.',
+        );
+      }
+      const effectiveStake = Math.max(5, Math.min(roomStake, minDeck, 30));
+      const pool: MatchboxBrandId[] = [];
+      const scores: Record<string, number> = {};
+
+      for (const pid of room.playerIds) {
+        const seat = nextPlayers[pid];
+        if (!seat) continue;
+        const drawn = seat.deck.splice(0, effectiveStake);
+        seat.cardCount = seat.deck.length;
+        pool.push(...drawn);
+        scores[pid] = 0;
+      }
+
+      const shuffledPool = shuffleArray(pool);
+      const board: MemoryBoardCard[] = shuffledPool.map((brand, idx) => ({
+        idx,
+        brand,
+        faceUp: true,
+        claimedById: null,
+      }));
+      const revealMs = Math.min(18000, Math.max(7000, board.length * 350));
+
+      firstIdx = 0;
+      nextMemoryState = {
+        phase: 'reveal',
+        cardsPerPlayer: effectiveStake,
+        revealEndsAt: ts + revealMs,
+        board,
+        askerIndex: 0,
+        guesserIndex: room.playerIds.length > 1 ? 1 : 0,
+        selectedCardIdx: null,
+        guessedBrand: null,
+        lastWasCorrect: null,
+        lastWinnerId: null,
+        lastWinnerName: null,
+        scores,
+      };
+      bannerMsg = `Memory Guess! Study all ${board.length} cards (${effectiveStake} each) before they flip.`;
+    }
+
     const nextDoc: FirestoreRoomDoc = {
       ...room,
       status: 'playing',
+      cardsPerPlayer: roomStake,
       players: nextPlayers,
       centerPile: [],
       matchWindowActive: false,
       matchBrand: null,
+      memoryState: nextMemoryState,
       winnerId: null,
       winnerName: null,
       currentTurnIndex: firstIdx,
       lastEvent: {
         type: 'info',
-        message: `Match started! ${firstName} plays first.`.slice(0, 200),
+        message: bannerMsg.slice(0, 200),
         timestamp: ts,
       },
     };
 
     tx.update(roomRef, {
       status: nextDoc.status,
+      cardsPerPlayer: nextDoc.cardsPerPlayer,
       players: nextDoc.players,
       centerPile: nextDoc.centerPile,
       matchWindowActive: nextDoc.matchWindowActive,
       matchBrand: nextDoc.matchBrand,
+      memoryState: nextDoc.memoryState,
       winnerId: nextDoc.winnerId,
       winnerName: nextDoc.winnerName,
       currentTurnIndex: nextDoc.currentTurnIndex,
@@ -952,7 +1248,6 @@ export async function startOnlineMatch(code: string, uid: string): Promise<void>
 export async function playOnlineCard(code: string, uid: string): Promise<void> {
   const ctrl = activeControllers.get(code);
 
-  // Fast Path 1: Host executes locally in <0.5ms and broadcasts ~70-byte delta over WebRTC
   if (ctrl && ctrl.latestDoc && ctrl.latestDoc.hostId === uid) {
     const working = cloneRoomDoc(ctrl.latestDoc);
     const res = applyPlayCardMutation(working, uid);
@@ -962,7 +1257,6 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
     return;
   }
 
-  // Fast Path 2: Guest sends tiny ~40-byte action over direct WebRTC DataChannel
   if (ctrl && ctrl.p2p.isHostChannelOpen()) {
     const sent = ctrl.p2p.sendActionToHost(
       'play_card',
@@ -971,7 +1265,6 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
     if (sent) return;
   }
 
-  // Fast Path 3: Single-RTT Firestore updateDoc using cached doc
   if (ctrl && ctrl.latestDoc && ctrl.latestDoc.status === 'playing') {
     const working = cloneRoomDoc(ctrl.latestDoc);
     const res = applyPlayCardMutation(working, uid);
@@ -984,11 +1277,10 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
       await writePlayingStateUpdate(working);
       return;
     } catch {
-      // Fall through to authoritative transaction if single-RTT write rejected
+      // Fall through to transaction
     }
   }
 
-  // Fallback Path 4: Full Firestore transaction
   const roomRef = doc(db, 'rooms', code);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(roomRef);
@@ -1005,6 +1297,7 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
       centerPile: room.centerPile,
       matchWindowActive: room.matchWindowActive,
       matchBrand: room.matchBrand,
+      memoryState: room.memoryState ?? null,
       lastEvent: room.lastEvent,
       winnerId: room.winnerId,
       winnerName: room.winnerName,
@@ -1013,34 +1306,56 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
   });
 }
 
-export async function slapOnlinePile(code: string, uid: string): Promise<void> {
+async function runMemoryRoomAction(
+  code: string,
+  uid: string,
+  p2pAction: 'memory_hide' | 'memory_ask' | 'memory_guess' | 'memory_next',
+  mutator: (room: RoomDocState) => { changed: boolean; error?: string },
+  payload?: { cardIdx?: number; brand?: MatchboxBrandId },
+): Promise<void> {
   const ctrl = activeControllers.get(code);
 
-  // Fast Path 1: Host executes SNAP in <0.5ms and broadcasts ~45-byte delta over WebRTC
   if (ctrl && ctrl.latestDoc && ctrl.latestDoc.hostId === uid) {
     const working = cloneRoomDoc(ctrl.latestDoc);
-    const res = applySlapMutation(working, uid);
-    if (!res.changed || res.ts === undefined) return;
-    publishHostDeltaSlap(ctrl, working, uid, res.ts);
+    const res = mutator(working);
+    if (res.error) throw new Error(res.error);
+    if (!res.changed) return;
+    publishHostFullState(ctrl, working);
     return;
   }
 
-  // Fast Path 2: Guest sends SNAP over direct WebRTC DataChannel
   if (ctrl && ctrl.p2p.isHostChannelOpen()) {
     const sent = ctrl.p2p.sendActionToHost(
-      'slap',
+      p2pAction,
       `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      payload,
     );
     if (sent) return;
   }
 
-  // Fallback Path 3: Authoritative Firestore transaction
+  if (ctrl && ctrl.latestDoc && ctrl.latestDoc.status === 'playing') {
+    const working = cloneRoomDoc(ctrl.latestDoc);
+    const res = mutator(working);
+    if (res.error) throw new Error(res.error);
+    if (!res.changed) return;
+    ctrl.latestDoc = working;
+    ctrl.latestEventTs = Math.max(ctrl.latestEventTs, working.lastEvent?.timestamp || 0);
+    ctrl.emit(toPublicState(working, uid));
+    try {
+      await writePlayingStateUpdate(working);
+      return;
+    } catch {
+      // Fall through to transaction
+    }
+  }
+
   const roomRef = doc(db, 'rooms', code);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
     const room = snap.data() as FirestoreRoomDoc;
-    const res = applySlapMutation(room, uid);
+    const res = mutator(room);
+    if (res.error) throw new Error(res.error);
     if (!res.changed) return;
 
     tx.update(roomRef, {
@@ -1050,10 +1365,51 @@ export async function slapOnlinePile(code: string, uid: string): Promise<void> {
       centerPile: room.centerPile,
       matchWindowActive: room.matchWindowActive,
       matchBrand: room.matchBrand,
+      memoryState: room.memoryState ?? null,
       lastEvent: room.lastEvent,
       winnerId: room.winnerId,
       winnerName: room.winnerName,
       updatedAt: serverTimestamp(),
     });
   });
+}
+
+export function hideOnlineMemoryCards(code: string, uid: string): Promise<void> {
+  return runMemoryRoomAction(code, uid, 'memory_hide', (room) =>
+    applyMemoryHideMutation(room, uid),
+  );
+}
+
+export function askOnlineMemoryCard(
+  code: string,
+  uid: string,
+  cardIdx: number,
+): Promise<void> {
+  return runMemoryRoomAction(
+    code,
+    uid,
+    'memory_ask',
+    (room) => applyMemoryAskMutation(room, uid, cardIdx),
+    { cardIdx },
+  );
+}
+
+export function guessOnlineMemoryCard(
+  code: string,
+  uid: string,
+  brand: MatchboxBrandId,
+): Promise<void> {
+  return runMemoryRoomAction(
+    code,
+    uid,
+    'memory_guess',
+    (room) => applyMemoryGuessMutation(room, uid, brand),
+    { brand },
+  );
+}
+
+export function advanceOnlineMemoryTurn(code: string, uid: string): Promise<void> {
+  return runMemoryRoomAction(code, uid, 'memory_next', (room) =>
+    applyMemoryNextTurnMutation(room),
+  );
 }

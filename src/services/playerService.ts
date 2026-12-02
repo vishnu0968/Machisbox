@@ -128,6 +128,19 @@ function sanitizeDisplayName(name: string | null | undefined, fallbackId?: strin
   return cleaned.length > 0 ? cleaned : defaultName;
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('Could not reach Cloud Firestore')
+  );
+}
+
 const inFlightProfileSync = new Map<string, Promise<PlayerProfile>>();
 
 export async function ensureCloudPlayerProfile(
@@ -146,6 +159,9 @@ export async function ensureCloudPlayerProfile(
     try {
       snap = await getDoc(docRef);
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        return localFallback || loadLocalProfile();
+      }
       handleFirestoreError(error, OperationType.GET, path);
     }
 
@@ -158,7 +174,7 @@ export async function ensureCloudPlayerProfile(
           typeof data.displayName === 'string' ? data.displayName : localFallback?.displayName,
           playerId,
         ),
-        totalCards: Math.min(800000, countInventory(inv)),
+        totalCards: Math.min(2100000, countInventory(inv)),
         inventory: inv,
         wins: Math.max(0, Math.min(1000000, Math.floor(Number(data.wins) || 0))),
         matchesPlayed: Math.max(0, Math.min(1000000, Math.floor(Number(data.matchesPlayed) || 0))),
@@ -177,7 +193,7 @@ export async function ensureCloudPlayerProfile(
     const initialProfile: PlayerProfile = {
       uid: playerId,
       displayName: sanitizeDisplayName(localFallback?.displayName, playerId),
-      totalCards: Math.min(800000, countInventory(baseInv)),
+      totalCards: Math.min(2100000, countInventory(baseInv)),
       inventory: baseInv,
       wins: Math.max(0, Math.min(1000000, Math.floor(localFallback?.wins ?? 0))),
       matchesPlayed: Math.max(0, Math.min(1000000, Math.floor(localFallback?.matchesPlayed ?? 0))),
@@ -197,6 +213,9 @@ export async function ensureCloudPlayerProfile(
       });
       return initialProfile;
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        return initialProfile;
+      }
       handleFirestoreError(error, OperationType.CREATE, path);
     }
   })();
@@ -218,7 +237,7 @@ export async function updateCloudPlayerProfile(
   const inv = normalizeInventory(profile.inventory);
   const sanitizedPayload = {
     displayName: sanitizeDisplayName(profile.displayName, uid),
-    totalCards: Math.min(800000, countInventory(inv)),
+    totalCards: Math.min(2100000, countInventory(inv)),
     inventory: inv,
     wins: Math.max(0, Math.min(1000000, Math.floor(profile.wins))),
     matchesPlayed: Math.max(0, Math.min(1000000, Math.floor(profile.matchesPlayed))),
@@ -247,8 +266,14 @@ export async function updateCloudPlayerProfile(
         });
         return;
       } catch (createErr) {
+        if (isTransientOfflineError(createErr)) {
+          return;
+        }
         handleFirestoreError(createErr, OperationType.CREATE, path);
       }
+    }
+    if (isTransientOfflineError(error)) {
+      return;
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

@@ -6,7 +6,13 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import type { MatchboxBrandId, PlayedCardEntry, RoomEventBanner, RuleMode } from '../shared/matchbox';
+import type {
+  MatchboxBrandId,
+  MemoryGameState,
+  PlayedCardEntry,
+  RoomEventBanner,
+  RuleMode,
+} from '../shared/matchbox';
 
 export interface RoomPlayerRecord {
   id: string;
@@ -23,12 +29,14 @@ export interface RoomDocState {
   hostId: string;
   status: 'lobby' | 'playing' | 'finished';
   ruleMode: RuleMode;
+  cardsPerPlayer: number;
   playerIds: string[];
   players: Record<string, RoomPlayerRecord>;
   currentTurnIndex: number;
   centerPile: PlayedCardEntry[];
   matchWindowActive: boolean;
   matchBrand: MatchboxBrandId | null;
+  memoryState: MemoryGameState | null;
   lastEvent: RoomEventBanner | null;
   winnerId: string | null;
   winnerName: string | null;
@@ -45,11 +53,16 @@ export interface PlayDeltaPacket {
   y: number;
 }
 
-export interface SlapDeltaPacket {
-  type: 'ds';
-  s: number;
-  u: string;
-  ts: number;
+export type GuestActionType =
+  | 'play_card'
+  | 'memory_hide'
+  | 'memory_ask'
+  | 'memory_guess'
+  | 'memory_next';
+
+export interface GuestActionPayload {
+  cardIdx?: number;
+  brand?: MatchboxBrandId;
 }
 
 type P2PWireMessage =
@@ -59,7 +72,6 @@ type P2PWireMessage =
       doc: RoomDocState;
     }
   | PlayDeltaPacket
-  | SlapDeltaPacket
   | {
       type: 'rq';
       s: number;
@@ -67,8 +79,10 @@ type P2PWireMessage =
   | {
       type: 'p2p_action';
       fromUid: string;
-      action: 'play_card' | 'slap';
+      action: GuestActionType;
       reqId: string;
+      cardIdx?: number;
+      brand?: MatchboxBrandId;
     };
 
 interface SignalDocPayload {
@@ -111,9 +125,13 @@ interface PeerLink {
 export interface P2PSessionCallbacks {
   onStateFromHost: (seq: number, doc: RoomDocState) => void;
   onPlayDeltaFromHost: (delta: PlayDeltaPacket) => void;
-  onSlapDeltaFromHost: (delta: SlapDeltaPacket) => void;
   onResyncRequestedByGuest: (guestUid: string, lastSeq: number) => void;
-  onActionFromGuest: (fromUid: string, action: 'play_card' | 'slap', reqId: string) => void;
+  onActionFromGuest: (
+    fromUid: string,
+    action: GuestActionType,
+    reqId: string,
+    payload?: GuestActionPayload,
+  ) => void;
   onChannelStateChange?: () => void;
 }
 
@@ -202,7 +220,7 @@ export class RoomP2PSession {
     return this.broadcastRaw(payload, targetPeerUid);
   }
 
-  public broadcastDelta(delta: PlayDeltaPacket | SlapDeltaPacket): number {
+  public broadcastDelta(delta: PlayDeltaPacket): number {
     return this.broadcastRaw(JSON.stringify(delta));
   }
 
@@ -219,7 +237,11 @@ export class RoomP2PSession {
     }
   }
 
-  public sendActionToHost(action: 'play_card' | 'slap', reqId: string): boolean {
+  public sendActionToHost(
+    action: GuestActionType,
+    reqId: string,
+    payload?: GuestActionPayload,
+  ): boolean {
     if (!this.hostId || this.myUid === this.hostId) return false;
     const link = this.peers.get(this.hostId);
     if (!link?.dc || link.dc.readyState !== 'open') return false;
@@ -229,6 +251,8 @@ export class RoomP2PSession {
         fromUid: this.myUid,
         action,
         reqId,
+        ...(payload?.cardIdx !== undefined ? { cardIdx: payload.cardIdx } : {}),
+        ...(payload?.brand !== undefined ? { brand: payload.brand } : {}),
       };
       link.dc.send(JSON.stringify(msg));
       return true;
@@ -409,17 +433,16 @@ export class RoomP2PSession {
           if (this.hostId && link.peerUid === this.hostId) {
             this.callbacks.onPlayDeltaFromHost(msg);
           }
-        } else if (msg.type === 'ds') {
-          if (this.hostId && link.peerUid === this.hostId) {
-            this.callbacks.onSlapDeltaFromHost(msg);
-          }
         } else if (msg.type === 'rq') {
           if (this.hostId === this.myUid) {
             this.callbacks.onResyncRequestedByGuest(link.peerUid, msg.s);
           }
         } else if (msg.type === 'p2p_action') {
           if (this.hostId === this.myUid) {
-            this.callbacks.onActionFromGuest(link.peerUid, msg.action, msg.reqId);
+            this.callbacks.onActionFromGuest(link.peerUid, msg.action, msg.reqId, {
+              cardIdx: msg.cardIdx,
+              brand: msg.brand,
+            });
           }
         }
       } catch {

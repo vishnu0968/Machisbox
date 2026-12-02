@@ -11,7 +11,7 @@ export function getMatchboxFrontTexture(
   const existing = frontTextureCache.get(brandId);
   if (existing) return existing;
 
-  const info = BRAND_MAP[brandId];
+  const info = BRAND_MAP[brandId] || BRAND_MAP.nandi_red;
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 360;
@@ -21,46 +21,38 @@ export function getMatchboxFrontTexture(
   ctx.fillRect(0, 0, 256, 360);
 
   ctx.fillStyle = info.primary;
-  ctx.fillRect(14, 14, 228, 332);
+  ctx.fillRect(10, 10, 236, 340);
 
   ctx.fillStyle = info.secondary;
-  ctx.fillRect(24, 24, 208, 56);
-
-  ctx.fillStyle = info.primary === '#EA580C' ? '#18181B' : info.primary;
-  ctx.font = 'bold 30px sans-serif';
+  ctx.font = 'bold 22px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(info.name, 128, 54);
-
-  ctx.beginPath();
-  ctx.arc(128, 180, 68, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(128, 180, 56, 0, Math.PI * 2);
-  ctx.fillStyle = info.secondary;
-  ctx.fill();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = info.accent;
-  ctx.stroke();
-
-  ctx.fillStyle = info.primary;
-  ctx.font = 'bold 26px sans-serif';
-  ctx.fillText(info.label.toUpperCase(), 128, 182);
-
-  ctx.fillStyle = info.secondary;
-  ctx.font = 'bold 18px sans-serif';
-  ctx.fillText(info.tagline, 128, 294);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.font = 'bold 14px sans-serif';
-  ctx.fillText('MATCHBOX CARD', 128, 322);
+  ctx.fillText(info.name.toUpperCase(), 128, 180);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = Math.min(8, maxAnisotropy);
   frontTextureCache.set(brandId, texture);
+
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      ctx.fillStyle = '#F7F1E1';
+      ctx.fillRect(0, 0, 256, 360);
+      const maxW = 240;
+      const maxH = 344;
+      const scale = Math.min(maxW / img.width, maxH / img.height);
+      const drawW = img.width * scale;
+      const drawH = img.height * scale;
+      const drawX = (256 - drawW) / 2;
+      const drawY = (360 - drawH) / 2;
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      texture.needsUpdate = true;
+    };
+    img.src = info.image;
+  }
+
   return texture;
 }
 

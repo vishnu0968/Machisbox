@@ -24,11 +24,26 @@ export interface ColliderTriangle {
 export interface WalkableBounds {
   minX: number;
   maxX: number;
+  minY: number;
+  maxY: number;
   minZ: number;
   maxZ: number;
   spawnX: number;
   spawnY: number;
   spawnZ: number;
+}
+
+export interface ColliderOptions {
+  preferredSpawns?: Array<[number, number]>;
+  spawnScanMaxY?: number;
+  spawnMinY?: number;
+  spawnMaxY?: number;
+  perimeterBounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  spotBounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  spotMinY?: number;
+  spotMaxY?: number;
+  spotSpacing?: number;
+  shouldIncludeMesh?: (mesh: THREE.Mesh) => boolean;
 }
 
 const CELL_SIZE = 3.0;
@@ -143,18 +158,23 @@ export class SpatialMeshCollider {
   private floorCells = new Map<string, ColliderTriangle[]>();
   private wallCells = new Map<string, ColliderTriangle[]>();
   private seenIds = new Set<ColliderTriangle>();
+  private options: ColliderOptions;
   public readonly bounds: WalkableBounds;
 
-  constructor(root: THREE.Object3D) {
+  constructor(root: THREE.Object3D, options: ColliderOptions = {}) {
+    this.options = options;
     root.updateMatrixWorld(true);
 
     let worldMinX = Infinity;
     let worldMaxX = -Infinity;
+    let worldMinY = Infinity;
+    let worldMaxY = -Infinity;
     let worldMinZ = Infinity;
     let worldMaxZ = -Infinity;
 
     root.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+      if (!(obj instanceof THREE.Mesh) || !obj.visible || !obj.geometry) return;
+      if (options.shouldIncludeMesh && !options.shouldIncludeMesh(obj)) return;
       const geo = obj.geometry as THREE.BufferGeometry;
       const posAttr = geo.attributes.position;
       if (!posAttr) return;
@@ -188,6 +208,8 @@ export class SpatialMeshCollider {
 
         if (minX < worldMinX) worldMinX = minX;
         if (maxX > worldMaxX) worldMaxX = maxX;
+        if (minY < worldMinY) worldMinY = minY;
+        if (maxY > worldMaxY) worldMaxY = maxY;
         if (minZ < worldMinZ) worldMinZ = minZ;
         if (maxZ > worldMaxZ) worldMaxZ = maxZ;
 
@@ -234,8 +256,8 @@ export class SpatialMeshCollider {
       }
     });
 
-    // Determine best open plaza spawn point
-    const spawnCandidates: Array<[number, number]> = [
+    // Determine best open spawn point
+    const spawnCandidates: Array<[number, number]> = options.preferredSpawns ?? [
       [4, 0],
       [8, -6],
       [0, -10],
@@ -243,26 +265,49 @@ export class SpatialMeshCollider {
       [0, 6],
       [-4, -14],
     ];
-    let spawnX = 4;
-    let spawnZ = 0;
-    let spawnY = 6.85;
+    const safeMinY = Number.isFinite(worldMinY) ? worldMinY : 0;
+    const safeMaxY = Number.isFinite(worldMaxY) ? worldMaxY : 20;
+    const scanTopY = options.spawnScanMaxY ?? 9.5;
+    const spawnMinY = options.spawnMinY ?? 4.5;
+    const spawnMaxY = options.spawnMaxY ?? 9.5;
+
+    let spawnX = spawnCandidates[0]?.[0] ?? 0;
+    let spawnZ = spawnCandidates[0]?.[1] ?? 0;
+    let spawnY = spawnMinY + 1.5;
+    let foundSpawn = false;
 
     for (const [cx, cz] of spawnCandidates) {
-      const hitY = this.sampleFloorY(cx, cz, 9.5, 2.0);
-      if (hitY !== null && hitY >= 4.5 && hitY <= 9.5 && !this.hasWallNear(cx, hitY, cz, 1.3)) {
+      const hitY = this.sampleFloorY(cx, cz, scanTopY, 2.0);
+      if (
+        hitY !== null &&
+        hitY >= spawnMinY &&
+        hitY <= spawnMaxY &&
+        !this.hasWallNear(cx, hitY, cz, 1.3)
+      ) {
         spawnX = cx;
         spawnZ = cz;
         spawnY = hitY;
+        foundSpawn = true;
         break;
       }
     }
 
+    if (!foundSpawn) {
+      const fallbackHit = this.sampleFloorY(spawnX, spawnZ, safeMaxY + 2, 2.0);
+      if (fallbackHit !== null) {
+        spawnY = fallbackHit;
+      }
+    }
+
     const pad = 4;
+    const perimeter = options.perimeterBounds;
     this.bounds = {
-      minX: Number.isFinite(worldMinX) ? worldMinX + pad : -45,
-      maxX: Number.isFinite(worldMaxX) ? worldMaxX - pad : 45,
-      minZ: Number.isFinite(worldMinZ) ? worldMinZ + pad : -60,
-      maxZ: Number.isFinite(worldMaxZ) ? worldMaxZ - pad : 60,
+      minX: perimeter ? perimeter.minX : Number.isFinite(worldMinX) ? worldMinX + pad : -45,
+      maxX: perimeter ? perimeter.maxX : Number.isFinite(worldMaxX) ? worldMaxX - pad : 45,
+      minY: safeMinY,
+      maxY: safeMaxY,
+      minZ: perimeter ? perimeter.minZ : Number.isFinite(worldMinZ) ? worldMinZ + pad : -60,
+      maxZ: perimeter ? perimeter.maxZ : Number.isFinite(worldMaxZ) ? worldMaxZ - pad : 60,
       spawnX,
       spawnY,
       spawnZ,
@@ -497,17 +542,30 @@ export class SpatialMeshCollider {
 
   public findWalkableSpots(count: number): Array<{ x: number; y: number; z: number }> {
     const spots: Array<{ x: number; y: number; z: number }> = [];
-    const minSpacingSq = 6.2 * 6.2;
+    const minSpacing = this.options.spotSpacing ?? 6.2;
+    const minSpacingSq = minSpacing * minSpacing;
 
-    // Deterministic candidate grid over Clock Tower town plaza, streets & bridge
+    const spotBounds = this.options.spotBounds ?? {
+      minX: -42,
+      maxX: 42,
+      minZ: -54,
+      maxZ: 54,
+    };
+    const spotMinY = this.options.spotMinY ?? 4.8;
+    const spotMaxY = this.options.spotMaxY ?? 8.2;
+    const spanX = Math.max(10, spotBounds.maxX - spotBounds.minX);
+    const spanZ = Math.max(10, spotBounds.maxZ - spotBounds.minZ);
+    const step = Math.max(5, Math.round(Math.max(spanX, spanZ) / 22));
+
+    // Deterministic candidate grid over town plaza, hills, streets & beaches
     const candidates: Array<[number, number]> = [];
-    for (let z = -54; z <= 54; z += 5) {
-      for (let x = -42; x <= 42; x += 5) {
+    for (let z = spotBounds.minZ; z <= spotBounds.maxZ; z += step) {
+      for (let x = spotBounds.minX; x <= spotBounds.maxX; x += step) {
         candidates.push([x, z]);
       }
     }
 
-    // Golden-ratio shuffle so spots spread organically around the Clock Tower
+    // Golden-ratio shuffle so spots spread organically across the active village
     for (let i = candidates.length - 1; i > 0; i--) {
       const j = (i * 37 + 13) % (i + 1);
       const tmp = candidates[i];
@@ -521,14 +579,14 @@ export class SpatialMeshCollider {
         (cx - this.bounds.spawnX) ** 2 + (cz - this.bounds.spawnZ) ** 2;
       if (distSpawnSq < 16) continue;
 
-      const floorY = this.sampleFloorY(cx, cz, 8.2, 2.2);
-      if (floorY === null || floorY < 4.8 || floorY > 8.2) continue;
+      const floorY = this.sampleFloorY(cx, cz, spotMaxY, 2.2);
+      if (floorY === null || floorY < spotMinY || floorY > spotMaxY) continue;
 
       // Ensure nearby ground is flat enough and clear of walls
-      const n1 = this.sampleFloorY(cx + 0.9, cz, floorY + 0.4, 0.6);
-      const n2 = this.sampleFloorY(cx - 0.9, cz, floorY + 0.4, 0.6);
+      const n1 = this.sampleFloorY(cx + 0.9, cz, floorY + 0.5, 0.8);
+      const n2 = this.sampleFloorY(cx - 0.9, cz, floorY + 0.5, 0.8);
       if (n1 === null || n2 === null) continue;
-      if (Math.abs(n1 - floorY) > 0.7 || Math.abs(n2 - floorY) > 0.7) continue;
+      if (Math.abs(n1 - floorY) > 0.75 || Math.abs(n2 - floorY) > 0.75) continue;
       if (this.hasWallNear(cx, floorY, cz, 1.15)) continue;
 
       let tooClose = false;
@@ -551,7 +609,7 @@ export class SpatialMeshCollider {
       const ang = (fallbackIdx / 16) * Math.PI * 2;
       const fx = this.bounds.spawnX + Math.cos(ang) * 7.5;
       const fz = this.bounds.spawnZ + Math.sin(ang) * 7.5;
-      const fy = this.sampleFloorY(fx, fz, this.bounds.spawnY + 0.8, 1.5);
+      const fy = this.sampleFloorY(fx, fz, this.bounds.spawnY + 1.2, 1.5);
       if (fy !== null) {
         spots.push({ x: fx, y: fy, z: fz });
       }

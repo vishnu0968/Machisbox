@@ -62,6 +62,78 @@
   animation: matchFlash 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes cardThrowFromBottom {
+  0% {
+    transform: translate3d(0, 140px, 0) scale(0.72);
+    opacity: 0.7;
+  }
+  70% {
+    transform: translate3d(0, -6px, 0) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes cardThrowFromTop {
+  0% {
+    transform: translate3d(0, -140px, 0) scale(0.72);
+    opacity: 0.7;
+  }
+  70% {
+    transform: translate3d(0, 6px, 0) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pileSweepToBottom {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 150px, 0) scale(0.62);
+    opacity: 0;
+  }
+}
+
+@keyframes pileSweepToTop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -150px, 0) scale(0.62);
+    opacity: 0;
+  }
+}
+
+.animate-card-throw-bottom {
+  animation: cardThrowFromBottom 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-card-throw-top {
+  animation: cardThrowFromTop 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-pile-sweep-bottom {
+  animation: pileSweepToBottom 420ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-pile-sweep-top {
+  animation: pileSweepToTop 420ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

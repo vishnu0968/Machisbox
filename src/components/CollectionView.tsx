@@ -138,8 +138,8 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
         </button>
       </div>
 
-      {/* 8 Vintage Brands Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      {/* All 21 Real Matchbox Cards Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
         {MATCHBOX_BRANDS.map((brand) => {
           const count = inventory[brand.id] || 0;
           return (
@@ -157,7 +157,13 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                   {brand.name}
                 </div>
                 <div className="text-xs text-[#5A6270] mt-0.5 flex items-center justify-center gap-1.5">
-                  <span>{brand.rarity}</span>
+                  <span
+                    className={
+                      brand.rarity === 'Rare' ? 'text-[#B45309] font-semibold' : ''
+                    }
+                  >
+                    {brand.rarity}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-num font-bold text-[#0F4A33]">
                     {count} owned

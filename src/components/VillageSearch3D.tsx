@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   ArrowLeft,
@@ -8,11 +9,12 @@ import {
   ChevronUp,
   Compass,
   Footprints,
+  MapPin,
   RotateCcw,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
-import { BRAND_MAP, MatchboxBrandId } from '../shared/matchbox';
+import { BRAND_MAP, COMMON_BRANDS, MatchboxBrandId, RARE_BRANDS } from '../shared/matchbox';
 import {
   getMatchboxBackTexture,
   getMatchboxFrontTexture,
@@ -24,8 +26,44 @@ import {
   CharacterId,
   loadAllCharacterActors,
 } from '../utils/glbCharacters';
-import { SpatialMeshCollider } from '../utils/meshPhysics';
+import { type ColliderOptions, SpatialMeshCollider } from '../utils/meshPhysics';
 import { soundEngine } from '../utils/sound';
+
+const CLOCK_TOWER_MODEL_URL = '/models/clock_tower_3d_model_for_prisma_3d.glb';
+const NEW_PEAK_MODEL_URL = '/models/free_fire_new_peak_compressed.glb';
+
+const SKY_COLOR = 0xdbe6ef;
+const FOG_DENSITY = 0.0042;
+const CAMERA_FAR = 320;
+const UNIFIED_CARD_COUNT = 32;
+
+const PEAK_HIDE_NAMES = new Set([
+  'Object_262',
+  'Object_14',
+  'Object_110',
+  'Object_234',
+  'Object_258',
+]);
+
+const UNIFIED_COLLIDER_OPTIONS: ColliderOptions = {
+  preferredSpawns: [
+    [4, 0],
+    [8, -6],
+    [0, -10],
+    [6, -16],
+    [0, 6],
+    [-4, -14],
+  ],
+  spawnScanMaxY: 9.5,
+  spawnMinY: 4.5,
+  spawnMaxY: 9.5,
+  perimeterBounds: { minX: -185, maxX: 54, minZ: -85, maxZ: 95 },
+  spotBounds: { minX: -165, maxX: 42, minZ: -55, maxZ: 60 },
+  spotMinY: 3.5,
+  spotMaxY: 14.5,
+  spotSpacing: 7.5,
+  shouldIncludeMesh: (mesh) => !mesh.userData.isPeakFoliage,
+};
 
 interface VillageSearch3DProps {
   totalCards: number;
@@ -69,14 +107,8 @@ const _currentLookAt = new THREE.Vector3();
 const _lookOrigin = new THREE.Vector3();
 
 const WEIGHTED_BRANDS: MatchboxBrandId[] = [
-  'soni', 'soni', 'soni',
-  'chabi', 'chabi', 'chabi',
-  'ship', 'ship', 'ship',
-  'cycle', 'cycle', 'cycle',
-  'sher', 'sher',
-  'rocket', 'rocket',
-  'patang', 'patang',
-  'taj',
+  ...Array.from({ length: 4 }, () => COMMON_BRANDS).flat(),
+  ...RARE_BRANDS,
 ];
 
 function randomBrand(): MatchboxBrandId {
@@ -170,6 +202,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
   const activeCharRef = useRef<CharacterId>('hero');
   const switchCharFnRef = useRef<((id: CharacterId) => void) | null>(null);
   const resetPosFnRef = useRef<(() => void) | null>(null);
+  const warpToPeakFnRef = useRef<(() => void) | null>(null);
 
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [sprintLocked, setSprintLocked] = useState(false);
@@ -206,6 +239,10 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+
+    setSceneReady(false);
+    setLoadingPct(0);
+    setLoadError(null);
 
     const isSoftwareGl = (() => {
       const probe = document.createElement('canvas').getContext('webgl2');
@@ -247,15 +284,14 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
     const scene = new THREE.Scene();
-    const skyColor = 0xdbe6ef;
-    scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(skyColor, 0.0085);
+    scene.background = new THREE.Color(SKY_COLOR);
+    scene.fog = new THREE.FogExp2(SKY_COLOR, FOG_DENSITY);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 240);
+    const camera = new THREE.PerspectiveCamera(58, width / height, 0.1, CAMERA_FAR);
     camera.position.set(4, 12, 12);
 
     // Warm sun + cool sky/ground hemisphere lighting
@@ -279,24 +315,24 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    // Distant surrounding valley skirt so horizon never shows an empty void
+    // Distant surrounding valley skirt spanning both Clock Tower and New Peak
     const valleyFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(460, 460),
+      new THREE.PlaneGeometry(700, 700),
       new THREE.MeshStandardMaterial({ color: 0x6f8254, roughness: 0.96 }),
     );
     valleyFloor.rotation.x = -Math.PI / 2;
-    valleyFloor.position.y = 2.4;
+    valleyFloor.position.set(-60, 2.4, 5);
     valleyFloor.receiveShadow = true;
     scene.add(valleyFloor);
 
     const hillMat = new THREE.MeshStandardMaterial({ color: 0x617549, roughness: 0.96 });
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2;
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
       const hill = new THREE.Mesh(
-        new THREE.ConeGeometry(28 + (i % 3) * 10, 18 + (i % 4) * 5, 7),
+        new THREE.ConeGeometry(34 + (i % 3) * 10, 22 + (i % 4) * 5, 7),
         hillMat,
       );
-      hill.position.set(Math.cos(ang) * 125, 8.5, Math.sin(ang) * 125);
+      hill.position.set(-55 + Math.cos(ang) * 215, 10.5, 5 + Math.sin(ang) * 215);
       scene.add(hill);
     }
 
@@ -443,23 +479,53 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
       currentFloorY = collider.bounds.spawnY;
     };
 
-    // Load Clock Tower + 4 GLB characters concurrently
+    warpToPeakFnRef.current = () => {
+      if (!collider) return;
+      const peakX = -86;
+      const peakZ = 10;
+      const fy = collider.sampleFloorY(peakX, peakZ, 14, 1.0);
+      const targetY = fy ?? 10.1;
+      playerPos.set(peakX, targetY + 0.25, peakZ);
+      playerVel.set(0, 0, 0);
+      playerGrounded = true;
+      currentFloorY = targetY;
+      _currentLookAt.set(peakX, targetY + 1.35, peakZ);
+    };
+
+    // Load Clock Tower + New Peak + 4 GLB characters concurrently in one unified village
     (async () => {
       try {
         setLoadingPct(10);
-        const [clockTowerGltf, loadedActors] = await Promise.all([
-          loader.loadAsync('/models/clock_tower_3d_model_for_prisma_3d.glb'),
+        await MeshoptDecoder.ready;
+        loader.setMeshoptDecoder(MeshoptDecoder);
+
+        let modelsDone = 0;
+        const loadLandmark = (url: string) =>
+          loader.loadAsync(url).then((gltf) => {
+            modelsDone += 1;
+            if (!disposed) {
+              setLoadingPct((prev) => Math.max(prev, 10 + modelsDone * 12));
+            }
+            return gltf;
+          });
+
+        const [clockTowerGltf, peakGltf, loadedActors] = await Promise.all([
+          loadLandmark(CLOCK_TOWER_MODEL_URL),
+          loadLandmark(NEW_PEAK_MODEL_URL),
           loadAllCharacterActors(loader, shadowTex, (done, total) => {
             if (!disposed) {
-              setLoadingPct(30 + Math.round((done / total) * 55));
+              setLoadingPct((prev) => Math.max(prev, 34 + Math.round((done / total) * 51)));
             }
           }),
         ]);
 
         if (disposed) return;
 
-        const towerRoot = clockTowerGltf.scene;
-        towerRoot.traverse((obj) => {
+        const worldRoot = new THREE.Group();
+
+        // 1. Clock Tower Landmark at origin
+        const clockTowerRoot = clockTowerGltf.scene;
+        clockTowerRoot.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = true;
             obj.receiveShadow = true;
@@ -472,10 +538,80 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
             }
           }
         });
-        scene.add(towerRoot);
+        worldRoot.add(clockTowerRoot);
+
+        // 2. New Peak Estate placed directly beside Clock Tower (west courtyard)
+        const peakRoot = peakGltf.scene;
+        const nodesToStrip: THREE.Object3D[] = [];
+        peakRoot.traverse((obj) => {
+          if (PEAK_HIDE_NAMES.has(obj.name)) {
+            nodesToStrip.push(obj);
+            return;
+          }
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            let isFoliage = false;
+            for (const m of mats) {
+              if (m?.name === 'Material_6') {
+                isFoliage = true;
+              }
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.envMapIntensity = 0.45;
+                if (m.map) m.map.anisotropy = maxAnisotropy;
+              }
+            }
+            obj.userData.isPeakFoliage = isFoliage;
+            obj.castShadow = !isFoliage;
+            obj.receiveShadow = true;
+          }
+        });
+
+        for (const node of nodesToStrip) {
+          node.parent?.remove(node);
+          if (node instanceof THREE.Mesh) {
+            node.geometry.dispose();
+            const mats = Array.isArray(node.material) ? node.material : [node.material];
+            mats.forEach((m) => m.dispose());
+          }
+        }
+
+        peakRoot.scale.setScalar(4.2);
+        peakRoot.position.set(-108, -3.2, 10);
+        worldRoot.add(peakRoot);
+
+        // 3. Stone walkway ramp seamlessly bridging Clock Tower west gate to New Peak courtyard
+        const bridgeStart = new THREE.Vector3(-42, 6.8, 10);
+        const bridgeEnd = new THREE.Vector3(-78, 9.88, 10);
+        const bridgeLen = bridgeStart.distanceTo(bridgeEnd);
+        const bridgeAngle = -Math.atan2(
+          bridgeEnd.y - bridgeStart.y,
+          Math.abs(bridgeEnd.x - bridgeStart.x),
+        );
+        const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x8e8677, roughness: 0.92 });
+        const bridgeRamp = new THREE.Mesh(new THREE.BoxGeometry(bridgeLen, 0.8, 14), bridgeMat);
+        bridgeRamp.position.copy(bridgeStart).lerp(bridgeEnd, 0.5);
+        bridgeRamp.position.y -= 0.38;
+        bridgeRamp.rotation.z = bridgeAngle;
+        bridgeRamp.receiveShadow = true;
+        bridgeRamp.castShadow = false;
+        worldRoot.add(bridgeRamp);
+
+        const curbMat = new THREE.MeshStandardMaterial({ color: 0x686155, roughness: 0.9 });
+        for (const side of [-1, 1]) {
+          const curb = new THREE.Mesh(new THREE.BoxGeometry(bridgeLen, 0.45, 0.6), curbMat);
+          curb.position.copy(bridgeRamp.position);
+          curb.position.y += 0.48;
+          curb.position.z += side * 6.85;
+          curb.rotation.z = bridgeAngle;
+          curb.receiveShadow = true;
+          curb.castShadow = true;
+          worldRoot.add(curb);
+        }
+
+        scene.add(worldRoot);
 
         setLoadingPct(90);
-        collider = new SpatialMeshCollider(towerRoot);
+        collider = new SpatialMeshCollider(worldRoot, UNIFIED_COLLIDER_OPTIONS);
         actors = loadedActors;
 
         playerPos.set(collider.bounds.spawnX, collider.bounds.spawnY + 0.1, collider.bounds.spawnZ);
@@ -488,8 +624,8 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         }
         actors[activeCharRef.current].root.position.copy(playerPos);
 
-        // Spawn collectible Matchbox Cards on walkable Clock Tower streets/plaza
-        const spots = collider.findWalkableSpots(24);
+        // Spawn collectible Matchbox Cards across both Clock Tower and New Peak
+        const spots = collider.findWalkableSpots(UNIFIED_CARD_COUNT);
         pickups = spots.map((spot, idx) => {
           const brand = randomBrand();
           const { group, cardMesh, ringMesh } = createCollectibleCard(brand, maxAnisotropy);
@@ -510,7 +646,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
           };
         });
 
-        // Initialize the other 3 characters as active card-searcher NPCs in the Clock Tower town
+        // Initialize the other 3 characters as active card-searcher NPCs
         const otherIds = CHARACTER_SPECS.map((s) => s.id).filter(
           (id) => id !== activeCharRef.current,
         );
@@ -542,8 +678,8 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         setSceneReady(true);
       } catch (err) {
         if (!disposed) {
-          console.error('3D Clock Tower load failed:', err);
-          setLoadError('Clock Tower 3D models load nahi ho paaye. Refresh karke try karein.');
+          console.error('3D Village load failed:', err);
+          setLoadError('Clock Tower & New Peak 3D models load nahi ho paaye. Refresh karke try karein.');
         }
       }
     })();
@@ -668,8 +804,8 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         playerGrounded = false;
       }
 
-      // Safety respawn if ever fallen outside Clock Tower terrace
-      if (playerPos.y < -2.0) {
+      // Safety respawn if ever fallen outside village terrain
+      if (playerPos.y < collider.bounds.minY - 8.0) {
         playerPos.set(
           collider.bounds.spawnX,
           collider.bounds.spawnY + 0.3,
@@ -1035,16 +1171,18 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
       <div className="w-full h-[calc(100dvh-120px)] bg-[#F6F4EE] flex items-center justify-center p-6">
         <div className="max-w-md bg-white border border-[#E4DFD3] rounded-2xl p-6 space-y-4 shadow-sm">
           <h2 className="text-xl font-display font-bold text-[#14181F]">
-            Clock Tower 3D Unavailable
+            Village 3D Unavailable
           </h2>
           <p className="text-sm text-[#5A6270]">{webglError || loadError}</p>
-          <button
-            type="button"
-            onClick={onExit}
-            className="px-4 py-2 rounded-lg bg-[#D9381E] text-white text-sm font-semibold cursor-pointer"
-          >
-            Back to Table
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onExit}
+              className="px-4 py-2 rounded-lg bg-[#D9381E] text-white text-sm font-semibold cursor-pointer"
+            >
+              Back to Table
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1055,12 +1193,12 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
       {/* Isolated WebGL mount container */}
       <div ref={mountRef} className="w-full h-full touch-none" />
 
-      {/* Loading Backdrop while Clock Tower + 4 Characters load */}
+      {/* Loading Backdrop while Clock Tower + New Peak + 4 Characters load */}
       {!sceneReady && (
         <div className="absolute inset-0 z-20 bg-[#14181F] flex flex-col items-center justify-center p-6 text-center">
           <div className="w-full max-w-xs space-y-4">
             <h2 className="text-lg font-display font-bold text-white">
-              Loading Clock Tower Town
+              Loading Clock Tower &amp; New Peak
             </h2>
             <p className="text-xs text-[#D1D5DB]">
               Hero, Suneo, Baby &amp; Tobot Z taiyaar ho rahe hain...
@@ -1080,7 +1218,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
 
       {/* Top HUD Bar */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 z-10">
-        <div className="pointer-events-auto flex items-center gap-3 bg-[#14181F]/92 border border-white/15 rounded-xl px-3.5 py-2 shadow-lg">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-3 bg-[#14181F]/92 border border-white/15 rounded-xl px-3 py-2 shadow-lg max-w-full">
           <button
             type="button"
             onClick={onExit}
@@ -1089,6 +1227,11 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Table</span>
           </button>
+
+          <span className="text-xs font-semibold text-white/90 hidden sm:inline">
+            Clock Tower &amp; New Peak
+          </span>
+
           <div className="text-xs text-[#E5E7EB] flex items-center gap-2">
             <span className="font-mono-num font-bold text-[#F59E0B]">
               +{sessionCollected} Found
@@ -1190,10 +1333,20 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
               type="button"
               onClick={() => resetPosFnRef.current?.()}
               className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#E5E7EB] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-              title="Return to Clock Tower Plaza (R)"
+              title="Warp to Clock Tower Plaza (R)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Plaza</span>
+              <span className="hidden sm:inline">Clock Tower</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => warpToPeakFnRef.current?.()}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#E5E7EB] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              title="Walk or Warp to New Peak"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#F59E0B]" />
+              <span className="hidden sm:inline">New Peak</span>
             </button>
           </div>
         )}

@@ -9,6 +9,8 @@ import {
   deckToInventory,
   inventoryToShuffledDeck,
   type MatchboxBrandId,
+  type MemoryBoardCard,
+  type MemoryGameState,
   normalizeInventory,
   type PlayedCardEntry,
   type PublicRoomState,
@@ -36,11 +38,13 @@ interface ServerRoom {
   hostId: string;
   status: 'lobby' | 'playing' | 'finished';
   ruleMode: RuleMode;
+  cardsPerPlayer: number;
   players: ServerPlayer[];
   currentTurnIndex: number;
   centerPile: PlayedCardEntry[];
   matchWindowActive: boolean;
   matchBrand: MatchboxBrandId | null;
+  memoryState: MemoryGameState | null;
   lastEvent: RoomEventBanner | null;
   winnerId: string | null;
   winnerName: string | null;
@@ -80,6 +84,7 @@ function toPublicRoom(room: ServerRoom): PublicRoomState {
     hostId: room.hostId,
     status: room.status,
     ruleMode: room.ruleMode,
+    cardsPerPlayer: room.cardsPerPlayer,
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -92,6 +97,7 @@ function toPublicRoom(room: ServerRoom): PublicRoomState {
     centerPile: room.centerPile.slice(-18),
     matchWindowActive: room.matchWindowActive,
     matchBrand: room.matchBrand,
+    memoryState: room.memoryState,
     lastEvent: room.lastEvent,
     winnerId: room.winnerId,
     winnerName: room.winnerName,
@@ -226,7 +232,8 @@ function handleMessage(ws: WebSocket, raw: string): void {
     }
 
     const code = generateRoomCode();
-    const ruleMode: RuleMode = msg.ruleMode === 'jhapat' ? 'jhapat' : 'classic';
+    const ruleMode: RuleMode = msg.ruleMode === 'memory' ? 'memory' : 'classic';
+    const cardsPerPlayer = Math.max(5, Math.min(30, Math.floor(msg.cardsPerPlayer ?? 15)));
     const hostPlayer: ServerPlayer = {
       id: playerId,
       name: sanitizeName(msg.playerName),
@@ -242,11 +249,13 @@ function handleMessage(ws: WebSocket, raw: string): void {
       hostId: playerId,
       status: 'lobby',
       ruleMode,
+      cardsPerPlayer,
       players: [hostPlayer],
       currentTurnIndex: 0,
       centerPile: [],
       matchWindowActive: false,
       matchBrand: null,
+      memoryState: null,
       lastEvent: {
         type: 'info',
         message: `Room ${code} created. Share the code or invite link with friends.`,
@@ -392,7 +401,10 @@ function handleMessage(ws: WebSocket, raw: string): void {
 
   if (msg.type === 'set_rule_mode') {
     if (room.hostId !== actor.id || room.status !== 'lobby') return;
-    room.ruleMode = msg.ruleMode === 'jhapat' ? 'jhapat' : 'classic';
+    room.ruleMode = msg.ruleMode === 'memory' ? 'memory' : 'classic';
+    if (typeof msg.cardsPerPlayer === 'number') {
+      room.cardsPerPlayer = Math.max(5, Math.min(30, Math.floor(msg.cardsPerPlayer)));
+    }
     broadcastRoom(room);
     return;
   }
@@ -405,7 +417,7 @@ function handleMessage(ws: WebSocket, raw: string): void {
     return;
   }
 
-  if (msg.type === 'start_game') {
+  if (msg.type === 'start_game' || msg.type === 'rematch') {
     if (room.hostId !== actor.id) {
       sendJson(ws, { type: 'error', message: 'Only the host can start the match.' });
       return;
@@ -424,57 +436,65 @@ function handleMessage(ws: WebSocket, raw: string): void {
     room.matchBrand = null;
     room.winnerId = null;
     room.winnerName = null;
-    room.currentTurnIndex = Math.max(
-      0,
-      room.players.findIndex((p) => p.deck.length > 0),
-    );
-    room.lastEvent = {
-      type: 'info',
-      message: `Match started! ${room.players[room.currentTurnIndex].name} plays first.`,
-      timestamp: Date.now(),
-    };
-    broadcastRoom(room);
-    return;
-  }
 
-  if (msg.type === 'rematch') {
-    if (room.hostId !== actor.id) {
-      sendJson(ws, { type: 'error', message: 'Only the host can start a rematch.' });
-      return;
+    if (room.ruleMode === 'memory') {
+      const minDeck = Math.min(...room.players.map((p) => p.deck.length));
+      if (minDeck < 5) {
+        sendJson(ws, { type: 'error', message: 'Each player needs at least 5 cards.' });
+        return;
+      }
+      const stake = Math.max(5, Math.min(room.cardsPerPlayer, minDeck, 30));
+      const pool: MatchboxBrandId[] = [];
+      const scores: Record<string, number> = {};
+      for (const p of room.players) {
+        pool.push(...p.deck.splice(0, stake));
+        scores[p.id] = 0;
+      }
+      const board: MemoryBoardCard[] = shuffleArray(pool).map((brand, idx) => ({
+        idx,
+        brand,
+        faceUp: true,
+        claimedById: null,
+      }));
+      const revealMs = Math.min(18000, Math.max(7000, board.length * 350));
+      room.currentTurnIndex = 0;
+      room.memoryState = {
+        phase: 'reveal',
+        cardsPerPlayer: stake,
+        revealEndsAt: Date.now() + revealMs,
+        board,
+        askerIndex: 0,
+        guesserIndex: room.players.length > 1 ? 1 : 0,
+        selectedCardIdx: null,
+        guessedBrand: null,
+        lastWasCorrect: null,
+        lastWinnerId: null,
+        lastWinnerName: null,
+        scores,
+      };
+      room.lastEvent = {
+        type: 'info',
+        message: `Memory Guess started! Study ${board.length} cards (${stake} each).`,
+        timestamp: Date.now(),
+      };
+    } else {
+      room.memoryState = null;
+      room.currentTurnIndex = Math.max(
+        0,
+        room.players.findIndex((p) => p.deck.length > 0),
+      );
+      room.lastEvent = {
+        type: 'info',
+        message: `Match started! ${room.players[room.currentTurnIndex].name} plays first.`,
+        timestamp: Date.now(),
+      };
     }
-    const withCards = room.players.filter((p) => p.deck.length > 0);
-    if (withCards.length < 2) {
-      sendJson(ws, {
-        type: 'error',
-        message: 'A player has 0 cards left — visit the 3D Village to collect more cards first.',
-      });
-      return;
-    }
-    room.players.forEach((p) => {
-      p.deck = shuffleArray(p.deck);
-    });
-    room.status = 'playing';
-    room.centerPile = [];
-    room.matchWindowActive = false;
-    room.matchBrand = null;
-    room.winnerId = null;
-    room.winnerName = null;
-    room.currentTurnIndex = room.players.findIndex((p) => p.deck.length > 0);
-    room.lastEvent = {
-      type: 'info',
-      message: `New round started! ${room.players[room.currentTurnIndex].name} plays first.`,
-      timestamp: Date.now(),
-    };
     broadcastRoom(room);
     return;
   }
 
   if (msg.type === 'play_card') {
-    if (room.status !== 'playing') return;
-    if (room.matchWindowActive && room.ruleMode === 'jhapat') {
-      sendJson(ws, { type: 'error', message: 'Card matched! Hit SNAP first!' });
-      return;
-    }
+    if (room.status !== 'playing' || room.ruleMode !== 'classic') return;
     const turnPlayer = room.players[room.currentTurnIndex];
     if (!turnPlayer || turnPlayer.id !== actor.id) return;
     if (actor.deck.length === 0) return;
@@ -488,9 +508,9 @@ function handleMessage(ws: WebSocket, raw: string): void {
       brand,
       playedById: actor.id,
       playedByName: actor.name,
-      rotation: Math.round((Math.random() - 0.5) * 26),
-      offsetX: Math.round((Math.random() - 0.5) * 14),
-      offsetY: Math.round((Math.random() - 0.5) * 12),
+      rotation: 0,
+      offsetX: 0,
+      offsetY: 0,
     };
     room.centerPile.push(entry);
 
@@ -498,22 +518,12 @@ function handleMessage(ws: WebSocket, raw: string): void {
     const brandName = BRAND_MAP[brand].name;
 
     if (isMatch) {
-      if (room.ruleMode === 'classic') {
-        const looted = room.centerPile.length;
-        awardPileToPlayer(
-          room,
-          actor,
-          `MATCH! ${actor.name} paired ${brandName} and swept ${looted} cards!`,
-        );
-      } else {
-        room.matchWindowActive = true;
-        room.matchBrand = brand;
-        room.lastEvent = {
-          type: 'match',
-          message: `MATCHED ${brandName}! Tap SNAP now!`,
-          timestamp: Date.now(),
-        };
-      }
+      const looted = room.centerPile.length;
+      awardPileToPlayer(
+        room,
+        actor,
+        `MATCH! ${actor.name} paired ${brandName} and swept ${looted} cards!`,
+      );
     } else {
       room.lastEvent = {
         type: 'play',
@@ -527,42 +537,6 @@ function handleMessage(ws: WebSocket, raw: string): void {
 
     broadcastRoom(room);
     return;
-  }
-
-  if (msg.type === 'slap') {
-    if (room.status !== 'playing' || room.ruleMode !== 'jhapat') return;
-
-    if (room.matchWindowActive) {
-      const looted = room.centerPile.length;
-      const matchedName = room.matchBrand ? BRAND_MAP[room.matchBrand].name : 'CARD';
-      awardPileToPlayer(
-        room,
-        actor,
-        `SNAP! ${actor.name} reacted fastest and won ${looted} ${matchedName} cards!`,
-      );
-      broadcastRoom(room);
-    } else {
-      const penaltyCount = Math.min(2, actor.deck.length);
-      for (let i = 0; i < penaltyCount; i++) {
-        const penaltyCard = actor.deck.shift()!;
-        room.centerPile.unshift({
-          uid: `pen_${Date.now()}_${i}`,
-          brand: penaltyCard,
-          playedById: actor.id,
-          playedByName: actor.name,
-          rotation: Math.round((Math.random() - 0.5) * 20),
-          offsetX: Math.round((Math.random() - 0.5) * 10),
-          offsetY: Math.round((Math.random() - 0.5) * 10),
-        });
-      }
-      room.lastEvent = {
-        type: 'penalty',
-        message: `False snap! ${actor.name} lost ${penaltyCount} penalty cards to the pile.`,
-        timestamp: Date.now(),
-      };
-      checkGameVictory(room);
-      broadcastRoom(room);
-    }
   }
 }
 
@@ -579,14 +553,38 @@ async function startServer(): Promise<void> {
   const app = express();
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
+  const viteHmrWss = new WebSocketServer({ noServer: true });
+
+  viteHmrWss.on('connection', (ws, request) => {
+    const protocolHeader = String(request.headers['sec-websocket-protocol'] || '');
+    if (protocolHeader.includes('vite-ping')) {
+      ws.close(1000);
+      return;
+    }
+    try {
+      ws.send(JSON.stringify({ type: 'connected' }));
+    } catch {
+      // ignore closed socket
+    }
+    ws.on('error', () => {
+      // ignore client disconnect
+    });
+  });
 
   server.on('upgrade', (request, socket, head) => {
     try {
       const url = new URL(request.url || '/', 'http://localhost');
+      const protocolHeader = String(request.headers['sec-websocket-protocol'] || '');
       if (url.pathname === '/ws') {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
+      } else if (protocolHeader.includes('vite-hmr') || protocolHeader.includes('vite-ping')) {
+        viteHmrWss.handleUpgrade(request, socket, head, (ws) => {
+          viteHmrWss.emit('connection', ws, request);
+        });
+      } else {
+        socket.destroy();
       }
     } catch {
       socket.destroy();
@@ -619,10 +617,12 @@ async function startServer(): Promise<void> {
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+        hmr: hmrDisabled ? false : { server },
+        ws: hmrDisabled ? false : { server },
       },
       appType: 'spa',
     });
