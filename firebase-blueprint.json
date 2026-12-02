@@ -7,7 +7,7 @@
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Firebase Auth UID of the player.",
+          "description": "Auto-generated persistent Player ID of the player.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -85,7 +85,7 @@
         },
         "hostId": {
           "type": "string",
-          "description": "Firebase Auth UID of the room host.",
+          "description": "Persistent Player ID of the room host.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -102,11 +102,11 @@
         },
         "playerIds": {
           "type": "array",
-          "description": "Ordered list of seated player UIDs (max 4)."
+          "description": "Ordered list of seated player IDs (max 4)."
         },
         "players": {
           "type": "object",
-          "description": "Map of UID to player seat state including displayName, cardCount, connected, seatIndex, and deck."
+          "description": "Map of Player ID to player seat state including displayName, cardCount, connected, seatIndex, and deck."
         },
         "currentTurnIndex": {
           "type": "integer",
@@ -130,7 +130,7 @@
         },
         "winnerId": {
           "type": "string",
-          "description": "UID of match winner, or null."
+          "description": "Player ID of match winner, or null."
         },
         "winnerName": {
           "type": "string",
@@ -172,14 +172,14 @@
       "properties": {
         "fromUid": {
           "type": "string",
-          "description": "Sender Firebase Auth UID.",
+          "description": "Sender persistent Player ID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "toUid": {
           "type": "string",
-          "description": "Recipient Firebase Auth UID.",
+          "description": "Recipient persistent Player ID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -224,7 +224,7 @@
       "schema": {
         "$ref": "#/entities/PlayerProfile"
       },
-      "description": "Publicly readable leaderboard profile and matchbox inventory owned by userId (no PII stored)."
+      "description": "Publicly readable leaderboard profile and matchbox inventory keyed by auto-assigned persistent Player ID (no PII stored)."
     },
     "/rooms/{roomCode}": {
       "schema": {

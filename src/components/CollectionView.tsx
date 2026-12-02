@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Pencil, Trees } from 'lucide-react';
+import { Check, Copy, Pencil, Trees } from 'lucide-react';
 import {
   CardInventory,
   countInventory,
@@ -8,6 +8,7 @@ import {
 import { MatchboxCard } from './MatchboxCard';
 
 interface CollectionViewProps {
+  playerId: string;
   playerName: string;
   inventory: CardInventory;
   wins: number;
@@ -19,6 +20,7 @@ interface CollectionViewProps {
 }
 
 export const CollectionView: React.FC<CollectionViewProps> = ({
+  playerId,
   playerName,
   inventory,
   wins,
@@ -31,6 +33,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
   const total = countInventory(inventory);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(playerName);
+  const [copiedId, setCopiedId] = useState(false);
 
   const handleSave = () => {
     const cleaned = draftName.trim().slice(0, 24);
@@ -40,6 +43,16 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       setDraftName(playerName);
     }
     setEditing(false);
+  };
+
+  const handleCopyId = async () => {
+    try {
+      await navigator.clipboard.writeText(playerId);
+    } catch {
+      // ignore clipboard restriction
+    }
+    setCopiedId(true);
+    window.setTimeout(() => setCopiedId(false), 1600);
   };
 
   return (
@@ -94,6 +107,24 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
             <span>Best Sweep: {biggestLoot}</span>
             <span aria-hidden="true">·</span>
             <span>Village Finds: {villageCollected}</span>
+          </div>
+
+          <div className="pt-1 flex items-center gap-2">
+            <span className="text-xs font-mono-num text-[#5A6270] bg-[#FAF9F5] border border-[#E4DFD3] rounded-md px-2.5 py-1">
+              Player ID: <span className="font-semibold text-[#0F4A33]">{playerId}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyId()}
+              className="p-1.5 rounded-md bg-[#FAF9F5] border border-[#E4DFD3] hover:border-[#C9C1B0] text-[#5A6270] hover:text-[#14181F] transition-colors cursor-pointer"
+              aria-label="Copy Player ID"
+            >
+              {copiedId ? (
+                <Check className="w-3.5 h-3.5 text-[#0F4A33]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
         </div>
 

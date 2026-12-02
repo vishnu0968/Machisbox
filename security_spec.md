@@ -1,23 +1,24 @@
-# Security Specification — Gatta Tash
+# Security Specification — Matchbox Deck
 
 ## 1. Data Invariants
-- Every `/players/{userId}` document belongs strictly to the authenticated user whose `request.auth.uid == userId`.
-- No PII (`email`, `phone`, `address`) is ever written to `/players/{userId}` so leaderboard list queries remain safe for public/signed-in display.
+- Every `/players/{userId}` document maps strictly to a generated persistent `playerId` (`^[a-zA-Z0-9_\-]+$`, max 128 chars) where `incoming().uid == userId`.
+- No PII (`email`, `phone`, `address`) is ever written to `/players/{userId}` so leaderboard list queries remain safe for public display.
 - `inventory` must contain strictly the 8 valid matchbox brand keys (`soni`, `chabi`, `ship`, `cycle`, `sher`, `rocket`, `patang`, `taj`), each a non-negative integer bounded within `0..100000`.
 - `totalCards`, `wins`, `matchesPlayed`, `biggestLoot`, `villageCollected`, and `winStreak` must be non-negative integers bounded within safe limits.
 - `uid` and `createdAt` are immutable after creation; `createdAt` and `updatedAt` must equal `request.time`.
+- Multiplayer rooms under `/rooms/{roomCode}` disallow collection listing (`allow list: if false`) and can only be read or joined by direct invite code (`4..10` uppercase alphanumeric).
+- WebRTC signaling under `/rooms/{roomCode}/signals/{signalId}` is gated via Master Gate checking `exists(/databases/$(database)/documents/rooms/$(roomCode))` and verifying both `fromUid` and `toUid` are seated in `room.playerIds`.
 
 ## 2. Adversarial Payloads Guarded Against
 1. Shadow field injection (`isAdmin: true` or extra unknown keys) on create/update -> blocked by `hasOnly(...)` and `affectedKeys().hasOnly(...)`.
-2. Identity spoofing (`uid !== request.auth.uid` or writing to another user's `{userId}`) -> blocked by `isOwner(userId)` and `incoming().uid == request.auth.uid`.
-3. Unverified email write -> blocked by `request.auth.token.email_verified == true`.
-4. Oversized `displayName` or `userId` injection -> blocked by `isValidId(userId)` and `displayName.size() >= 1 && displayName.size() <= 40`.
-5. Negative card counts or negative win stats -> blocked by `>= 0` integer bounds.
-6. Client-forged timestamps (`createdAt` / `updatedAt` != `request.time`) -> blocked by `== request.time`.
-7. Modifying immutable `uid` or `createdAt` on update -> blocked by equality checks and `affectedKeys().hasOnly(...)`.
-8. Unvalidated inventory keys -> blocked by `inventory.keys().hasAll(...) && inventory.keys().hasOnly(...)`.
-9. Player profile deletion -> blocked by `allow delete: if false`.
-10. Unauthenticated writes -> blocked by `isSignedIn()`.
-11. Unseated user reading or writing `/rooms/{roomCode}/signals/{signalId}` -> blocked by Master Gate checking `request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds`.
-12. Signal `fromUid` spoofing, oversized SDP/ICE payloads, or shadow keys in `RoomSignal` -> blocked by `isValidRoomSignal(incoming())` (`hasOnly`, `<= 16000` SDP cap, `<= 32` ICE candidate cap, `fromUid == request.auth.uid`).
-
+2. Mismatched identity on player creation (`uid !== userId`) -> blocked by `incoming().uid == userId`.
+3. Oversized `displayName`, `roomCode`, or `userId` injection -> blocked by `isValidId()` and strict `.size()` bounds.
+4. Negative card counts or negative win stats -> blocked by `>= 0` integer bounds.
+5. Client-forged timestamps (`createdAt` / `updatedAt` != `request.time`) -> blocked by `== request.time`.
+6. Modifying immutable `uid`, `code`, or `createdAt` on update -> blocked by equality checks and `affectedKeys().hasOnly(...)`.
+7. Unvalidated inventory keys -> blocked by `inventory.keys().hasAll(...) && inventory.keys().hasOnly(...)`.
+8. Player profile deletion -> blocked by `allow delete: if false`.
+9. Collection scraping on rooms or signals -> blocked by `allow list: if false` on `/rooms` and `/rooms/{roomCode}/signals`.
+10. Joining a full (`>= 4` players) or already started (`status != 'lobby'`) room -> blocked by `existing().status == 'lobby' && existing().playerIds.size() < 4`.
+11. Unseated peers reading or writing `/rooms/{roomCode}/signals/{signalId}` -> blocked by Master Gate checking `fromUid` and `toUid` membership in `get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds`.
+12. Signal payload exhaustion (oversized SDP/ICE or extra keys) -> blocked by `isValidRoomSignal(incoming())` (`hasOnly`, `<= 16000` SDP cap, `<= 32` ICE candidate cap).

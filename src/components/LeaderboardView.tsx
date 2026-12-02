@@ -6,10 +6,8 @@ interface LeaderboardViewProps {
   players: PlayerProfile[];
   loading: boolean;
   error: string | null;
-  currentUid: string | null;
+  currentUid: string;
   localProfile: PlayerProfile;
-  isSignedIn: boolean;
-  onSignIn: () => void;
 }
 
 type SortKey = 'wins' | 'totalCards' | 'biggestLoot';
@@ -20,22 +18,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   error,
   currentUid,
   localProfile,
-  isSignedIn,
-  onSignIn,
 }) => {
   const [sortBy, setSortBy] = useState<SortKey>('wins');
 
   const sortedPlayers = useMemo(() => {
     const base = [...players];
-    if (!isSignedIn) {
-      const exists = base.some((p) => p.uid === localProfile.uid);
-      if (!exists) base.push(localProfile);
+    const exists = base.some((p) => p.uid === localProfile.uid);
+    if (!exists) {
+      base.push(localProfile);
     }
     return base.sort((a, b) => {
       if (b[sortBy] !== a[sortBy]) return b[sortBy] - a[sortBy];
       return b.totalCards - a.totalCards;
     });
-  }, [players, sortBy, isSignedIn, localProfile]);
+  }, [players, sortBy, localProfile]);
 
   return (
     <div className="space-y-6">
@@ -86,21 +82,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       </div>
 
-      {!isSignedIn && (
-        <div className="bg-white border border-[#E4DFD3] rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-          <p className="text-sm text-[#374151]">
-            Sign in with Google to save your deck and rank globally.
-          </p>
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="px-4 py-2 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-          >
-            Sign In with Google
-          </button>
-        </div>
-      )}
-
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-800 text-sm rounded-xl px-4 py-3">
           Unable to load cloud leaderboard right now: {error}
@@ -133,7 +114,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </thead>
               <tbody className="divide-y divide-[#F0ECE2] text-sm">
                 {sortedPlayers.map((p, index) => {
-                  const isMe = p.uid === currentUid || (!isSignedIn && p.uid === localProfile.uid);
+                  const isMe = p.uid === currentUid || p.uid === localProfile.uid;
                   return (
                     <tr
                       key={p.uid}

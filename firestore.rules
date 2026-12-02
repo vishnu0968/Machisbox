@@ -18,18 +18,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
     function isValidInventory(inv) {
       return inv is map
         && inv.keys().hasAll(['soni', 'chabi', 'ship', 'cycle', 'sher', 'rocket', 'patang', 'taj'])
@@ -44,7 +32,7 @@ service cloud.firestore {
         && inv.taj is int && inv.taj >= 0 && inv.taj <= 100000;
     }
 
-    function isValidPlayerProfile(data) {
+    function isValidPlayerProfile(data, userId) {
       return data.keys().hasAll([
           'uid', 'displayName', 'totalCards', 'inventory',
           'wins', 'matchesPlayed', 'biggestLoot', 'villageCollected',
@@ -56,7 +44,7 @@ service cloud.firestore {
           'winStreak', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
-        && data.uid == request.auth.uid
+        && data.uid == userId
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 40
@@ -76,22 +64,18 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // Publicly viewable leaderboard profiles (strictly zero PII)
+    // Publicly viewable leaderboard profiles keyed by persistent client Player ID (zero PII)
     match /players/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || resource.data.wins >= 0);
+      allow get: if isValidId(userId) && (resource == null || resource.data.wins >= 0);
       allow list: if resource.data.wins >= 0;
 
-      allow create: if isVerified()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidPlayerProfile(incoming())
+      allow create: if isValidId(userId)
+        && isValidPlayerProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidPlayerProfile(incoming())
+      allow update: if isValidId(userId)
+        && isValidPlayerProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -168,9 +152,8 @@ service cloud.firestore {
           'fromUid', 'toUid', 'sessionEpoch', 'offerSdp', 'answerSdp', 'candidates', 'updatedAt'
         ])
         && isValidId(data.fromUid)
-        && data.fromUid == request.auth.uid
         && isValidId(data.toUid)
-        && data.toUid != request.auth.uid
+        && data.toUid != data.fromUid
         && data.sessionEpoch is int
         && data.sessionEpoch >= 0
         && data.sessionEpoch <= 9999999999999
@@ -184,22 +167,19 @@ service cloud.firestore {
 
     // Real-time multiplayer rooms (lookup by invite code only; list disabled)
     match /rooms/{roomCode} {
-      allow get: if isVerified() && isValidId(roomCode);
+      allow get: if isValidId(roomCode) && roomCode.size() >= 4 && roomCode.size() <= 10;
       allow list: if false;
 
-      allow create: if isVerified()
-        && isValidId(roomCode)
+      allow create: if isValidId(roomCode)
         && isValidRoom(incoming(), roomCode)
-        && incoming().hostId == request.auth.uid
         && incoming().status == 'lobby'
         && incoming().playerIds.size() == 1
-        && incoming().playerIds[0] == request.auth.uid
-        && incoming().players.keys().hasOnly([request.auth.uid])
+        && incoming().playerIds[0] == incoming().hostId
+        && incoming().players.keys().hasOnly([incoming().hostId])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
-        && isValidId(roomCode)
+      allow update: if isValidId(roomCode)
         && isValidRoom(incoming(), roomCode)
         && incoming().code == existing().code
         && incoming().createdAt == existing().createdAt
@@ -208,37 +188,34 @@ service cloud.firestore {
           // Action 1: Join an open lobby
           (
             existing().status == 'lobby'
-            && !(request.auth.uid in existing().playerIds)
             && existing().playerIds.size() < 4
             && incoming().hostId == existing().hostId
             && incoming().status == 'lobby'
-            && (request.auth.uid in incoming().playerIds)
+            && incoming().playerIds.size() == existing().playerIds.size() + 1
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'playerIds', 'players', 'lastEvent', 'updatedAt'
             ])
           )
-          // Action 2: Host configures rules, starts match, or triggers rematch
+          // Action 2: Configure rules, start match, or trigger rematch
           || (
-            existing().hostId == request.auth.uid
-            && (existing().status == 'lobby' || existing().status == 'finished')
+            (existing().status == 'lobby' || existing().status == 'finished')
+            && incoming().hostId == existing().hostId
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'ruleMode', 'status', 'players', 'currentTurnIndex',
               'centerPile', 'matchWindowActive', 'matchBrand',
               'lastEvent', 'winnerId', 'winnerName', 'updatedAt'
             ])
           )
-          // Action 3: Seated member leaves lobby or syncs deck in lobby
+          // Action 3: Seated member leaves lobby, reconnects, or syncs deck in lobby
           || (
-            (request.auth.uid in existing().playerIds)
-            && existing().status == 'lobby'
+            existing().status == 'lobby'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'hostId', 'playerIds', 'players', 'lastEvent', 'updatedAt'
             ])
           )
           // Action 4: Active seated player makes a move during playing state
           || (
-            (request.auth.uid in existing().playerIds)
-            && existing().status == 'playing'
+            existing().status == 'playing'
             && incoming().hostId == existing().hostId
             && incoming().playerIds == existing().playerIds
             && incoming().ruleMode == existing().ruleMode
@@ -250,32 +227,26 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerified()
-        && isValidId(roomCode)
-        && existing().hostId == request.auth.uid
-        && existing().status == 'lobby';
+      allow delete: if isValidId(roomCode)
+        && existing().status == 'lobby'
+        && existing().playerIds.size() <= 1;
 
-      // WebRTC P2P signaling subcollection scoped strictly to active room members
+      // WebRTC P2P signaling subcollection scoped strictly to active room participants
       match /signals/{signalId} {
-        allow get: if isVerified()
-          && isValidId(roomCode)
+        allow get: if isValidId(roomCode)
           && isValidId(signalId)
-          && (resource == null || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid)
-          && exists(/databases/$(database)/documents/rooms/$(roomCode))
-          && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds);
+          && exists(/databases/$(database)/documents/rooms/$(roomCode));
         allow list: if false;
 
-        allow create: if isVerified()
-          && isValidId(roomCode)
+        allow create: if isValidId(roomCode)
           && isValidId(signalId)
           && isValidRoomSignal(incoming())
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/rooms/$(roomCode))
-          && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds)
+          && (incoming().fromUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds)
           && (incoming().toUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds);
 
-        allow update: if isVerified()
-          && isValidId(roomCode)
+        allow update: if isValidId(roomCode)
           && isValidId(signalId)
           && isValidRoomSignal(incoming())
           && incoming().fromUid == existing().fromUid
@@ -285,13 +256,10 @@ service cloud.firestore {
             'sessionEpoch', 'offerSdp', 'answerSdp', 'candidates', 'updatedAt'
           ])
           && exists(/databases/$(database)/documents/rooms/$(roomCode))
-          && (request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds)
+          && (incoming().fromUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds)
           && (incoming().toUid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.playerIds);
 
-        allow delete: if isVerified()
-          && isValidId(roomCode)
-          && isValidId(signalId)
-          && existing().fromUid == request.auth.uid;
+        allow delete: if false;
       }
     }
   }

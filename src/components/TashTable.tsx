@@ -51,12 +51,10 @@ interface LocalSeat {
 interface TashTableProps {
   playerId: string;
   playerName: string;
-  uid: string | null;
+  uid: string;
   inventory: CardInventory;
   initialCategory?: PlayCategory;
   initialJoinCode?: string;
-  signingIn?: boolean;
-  onSignIn?: () => void;
   onSyncInventory: (nextInv: CardInventory, syncCloud?: boolean) => void;
   onRecordMatchEnd: (won: boolean, biggestLoot: number) => void;
   onOpenVillage: () => void;
@@ -72,8 +70,6 @@ export const TashTable: React.FC<TashTableProps> = ({
   inventory,
   initialCategory = 'bots',
   initialJoinCode = '',
-  signingIn = false,
-  onSignIn,
   onSyncInventory,
   onRecordMatchEnd,
   onOpenVillage,
@@ -1438,7 +1434,7 @@ export const TashTable: React.FC<TashTableProps> = ({
               <div className="space-y-4">
                 <div className="flex items-center justify-between text-xs text-[#5A6270]">
                   <span className={onlineReady ? 'text-[#0F4A33] font-semibold' : ''}>
-                    {onlineReady ? 'Online Ready' : 'Sign In Required'}
+                    Online Ready · ID: <span className="font-mono-num">{playerId}</span>
                   </span>
                   <span className="font-mono-num font-bold text-[#0F4A33]">
                     {totalMyCards} Cards
@@ -1451,87 +1447,69 @@ export const TashTable: React.FC<TashTableProps> = ({
                   </div>
                 )}
 
-                {!onlineReady ? (
-                  <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-5 text-center space-y-3">
-                    <div className="text-sm font-bold text-[#14181F]">
-                      Sign in with Google to host or join live online rooms
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
+                    <div className="text-sm font-bold text-[#14181F]">Host Room</div>
                     <button
                       type="button"
-                      disabled={signingIn}
-                      onClick={onSignIn}
-                      className="px-5 py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                      disabled={onlineBusy || totalMyCards < 1}
+                      onClick={() =>
+                        void handleOnlineAction(async () => {
+                          const code = await createOnlineRoom({
+                            uid,
+                            playerName,
+                            inventory,
+                            ruleMode,
+                          });
+                          try {
+                            sessionStorage.setItem('matchbox_active_room', code);
+                          } catch {
+                            // ignore
+                          }
+                          setActiveRoomCode(code);
+                        })
+                      }
+                      className="w-full py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
                     >
-                      {signingIn ? 'Signing In...' : 'Sign In with Google'}
+                      {onlineBusy ? 'Creating...' : 'Create Room'}
                     </button>
                   </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
-                      <div className="text-sm font-bold text-[#14181F]">Host Room</div>
-                      <button
-                        type="button"
-                        disabled={onlineBusy || totalMyCards < 1}
-                        onClick={() =>
-                          uid &&
-                          void handleOnlineAction(async () => {
-                            const code = await createOnlineRoom({
-                              uid,
-                              playerName,
-                              inventory,
-                              ruleMode,
-                            });
-                            try {
-                              sessionStorage.setItem('matchbox_active_room', code);
-                            } catch {
-                              // ignore
-                            }
-                            setActiveRoomCode(code);
-                          })
-                        }
-                        className="w-full py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
-                      >
-                        {onlineBusy ? 'Creating...' : 'Create Room'}
-                      </button>
-                    </div>
 
-                    <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
-                      <div className="text-sm font-bold text-[#14181F]">Join Room</div>
-                      <input
-                        type="text"
-                        maxLength={8}
-                        value={joinCodeInput}
-                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                        placeholder="ROOM CODE"
-                        className="w-full bg-white border border-[#E4DFD3] rounded-lg px-3 py-2 text-sm font-mono-num uppercase tracking-wider text-[#14181F] focus:outline-none focus:border-[#0F4A33]"
-                      />
-                      <button
-                        type="button"
-                        disabled={onlineBusy || !joinCodeInput.trim() || totalMyCards < 1}
-                        onClick={() =>
-                          uid &&
-                          void handleOnlineAction(async () => {
-                            const code = await joinOnlineRoom({
-                              code: joinCodeInput,
-                              uid,
-                              playerName,
-                              inventory,
-                            });
-                            try {
-                              sessionStorage.setItem('matchbox_active_room', code);
-                            } catch {
-                              // ignore
-                            }
-                            setActiveRoomCode(code);
-                          })
-                        }
-                        className="w-full py-2.5 rounded-lg bg-[#0F4A33] hover:bg-[#0c3c29] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
-                      >
-                        {onlineBusy ? 'Joining...' : 'Join Room'}
-                      </button>
-                    </div>
+                  <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
+                    <div className="text-sm font-bold text-[#14181F]">Join Room</div>
+                    <input
+                      type="text"
+                      maxLength={8}
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      placeholder="ROOM CODE"
+                      className="w-full bg-white border border-[#E4DFD3] rounded-lg px-3 py-2 text-sm font-mono-num uppercase tracking-wider text-[#14181F] focus:outline-none focus:border-[#0F4A33]"
+                    />
+                    <button
+                      type="button"
+                      disabled={onlineBusy || !joinCodeInput.trim() || totalMyCards < 1}
+                      onClick={() =>
+                        void handleOnlineAction(async () => {
+                          const code = await joinOnlineRoom({
+                            code: joinCodeInput,
+                            uid,
+                            playerName,
+                            inventory,
+                          });
+                          try {
+                            sessionStorage.setItem('matchbox_active_room', code);
+                          } catch {
+                            // ignore
+                          }
+                          setActiveRoomCode(code);
+                        })
+                      }
+                      className="w-full py-2.5 rounded-lg bg-[#0F4A33] hover:bg-[#0c3c29] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
+                    >
+                      {onlineBusy ? 'Joining...' : 'Join Room'}
+                    </button>
                   </div>
-                )}
+                </div>
               </div>
             )}
           </div>

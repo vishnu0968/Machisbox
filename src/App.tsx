@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   Gamepad2,
   LayoutGrid,
@@ -8,10 +7,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { auth, signInWithGooglePopup } from './firebase';
 import {
   ensureCloudPlayerProfile,
-  getOrCreateClientPlayerId,
   loadLocalProfile,
   type PlayerProfile,
   saveLocalProfile,
@@ -43,60 +40,23 @@ function getRoomCodeFromUrl(): string {
   }
 }
 
-function formatAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code: unknown }).code)
-      : '';
-  switch (code) {
-    case 'auth/popup-blocked':
-      return 'Pop-up blocked. Allow pop-ups for this site and tap Sign In again.';
-    case 'auth/popup-closed-by-user':
-    case 'auth/cancelled-popup-request':
-      return 'Sign-in cancelled. Tap Sign In to try again.';
-    case 'auth/unauthorized-domain':
-      return `Domain "${window.location.hostname}" is not authorized in Firebase Auth.`;
-    case 'auth/operation-not-allowed':
-      return 'Google Sign-In is disabled in Firebase Console.';
-    case 'auth/network-request-failed':
-      return 'Network error during sign-in. Check your connection.';
-    default: {
-      if (err instanceof Error) {
-        try {
-          const parsed = JSON.parse(err.message) as { error?: string };
-          if (parsed?.error) {
-            return `Sync error: ${parsed.error}`;
-          }
-        } catch {
-          // non-JSON message
-        }
-        return err.message;
-      }
-      return 'Google Sign-In failed.';
-    }
-  }
-}
-
 function MainApp() {
   const [view, setView] = useState<AppView>('table');
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [initialJoinCode] = useState(() => getRoomCodeFromUrl());
-  const [clientPlayerId] = useState(() => getOrCreateClientPlayerId());
 
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<PlayerProfile>(() => loadLocalProfile());
-  const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
   const [leaderboard, setLeaderboard] = useState<PlayerProfile[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [onlineMatchActive, setOnlineMatchActive] = useState(false);
 
   const cloudSyncTimerRef = useRef<number | null>(null);
+  const localDirtyRef = useRef(false);
 
   const commitProfileUpdate = useCallback(
     (updater: (prev: PlayerProfile) => PlayerProfile, immediateCloud = false) => {
+      localDirtyRef.current = true;
       setProfile((prev) => {
         const next = updater(prev);
         const normalized: PlayerProfile = {
@@ -105,22 +65,20 @@ function MainApp() {
         };
         saveLocalProfile(normalized);
 
-        if (auth.currentUser) {
-          const uid = auth.currentUser.uid;
-          if (cloudSyncTimerRef.current) {
-            window.clearTimeout(cloudSyncTimerRef.current);
-          }
-          if (immediateCloud) {
+        const uid = normalized.uid;
+        if (cloudSyncTimerRef.current) {
+          window.clearTimeout(cloudSyncTimerRef.current);
+        }
+        if (immediateCloud) {
+          void updateCloudPlayerProfile(uid, normalized).catch((err) => {
+            console.error(err);
+          });
+        } else {
+          cloudSyncTimerRef.current = window.setTimeout(() => {
             void updateCloudPlayerProfile(uid, normalized).catch((err) => {
               console.error(err);
             });
-          } else {
-            cloudSyncTimerRef.current = window.setTimeout(() => {
-              void updateCloudPlayerProfile(uid, normalized).catch((err) => {
-                console.error(err);
-              });
-            }, 600);
-          }
+          }, 600);
         }
         return normalized;
       });
@@ -128,22 +86,24 @@ function MainApp() {
     [],
   );
 
+  // Auto-register / sync the persistent Player ID with Firestore on initial app launch
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        try {
-          const localCurrent = loadLocalProfile();
-          const cloudProfile = await ensureCloudPlayerProfile(user, localCurrent);
+    let cancelled = false;
+    const initialLocal = loadLocalProfile();
+    void ensureCloudPlayerProfile(initialLocal.uid, initialLocal)
+      .then((cloudProfile) => {
+        if (cancelled) return;
+        if (!localDirtyRef.current) {
           setProfile(cloudProfile);
           saveLocalProfile(cloudProfile);
-          setAuthError(null);
-        } catch (err) {
-          setAuthError(formatAuthError(err));
         }
-      }
-    });
-    return () => unsub();
+      })
+      .catch((err) => {
+        console.error('Player profile cloud sync failed:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -170,34 +130,6 @@ function MainApp() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
-  const handleSignIn = async () => {
-    setAuthError(null);
-    setSigningIn(true);
-    try {
-      const cred = await signInWithGooglePopup();
-      if (cred.user) {
-        const localCurrent = loadLocalProfile();
-        const cloudProfile = await ensureCloudPlayerProfile(cred.user, localCurrent);
-        setProfile(cloudProfile);
-        saveLocalProfile(cloudProfile);
-      }
-    } catch (err) {
-      setAuthError(formatAuthError(err));
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    try {
-      await signOut(auth);
-      setProfile(loadLocalProfile());
-      setAuthError(null);
-    } catch (err) {
-      setAuthError(formatAuthError(err));
-    }
-  };
-
   const handleToggleMute = () => {
     const next = !muted;
     soundEngine.setMuted(next);
@@ -207,6 +139,7 @@ function MainApp() {
   const handleSyncInventory = useCallback(
     (nextInv: CardInventory, syncCloud = true) => {
       if (!syncCloud) {
+        localDirtyRef.current = true;
         setProfile((prev) => {
           const normalized: PlayerProfile = {
             ...prev,
@@ -289,40 +222,19 @@ function MainApp() {
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
-          {firebaseUser ? (
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="px-3.5 py-1.5 rounded-lg bg-[#FAF9F5] border border-[#E4DFD3] hover:border-[#C9C1B0] text-xs font-semibold text-[#14181F] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="font-mono-num text-[#0F4A33] mr-1.5">{totalCards}</span>
-              <span>Sign Out</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={() => void handleSignIn()}
-              className="px-4 py-1.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] disabled:opacity-60 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            >
-              {signingIn ? 'Signing In...' : 'Sign In'}
-            </button>
-          )}
-        </div>
-      </header>
-
-      {authError && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2 text-xs text-red-800 flex items-center justify-center gap-3">
-          <span>{authError}</span>
           <button
             type="button"
-            onClick={() => setAuthError(null)}
-            className="underline font-semibold cursor-pointer"
+            onClick={() => navigateTo('collection')}
+            title={`Player ID: ${profile.uid}`}
+            className="px-3 py-1.5 rounded-lg bg-[#FAF9F5] border border-[#E4DFD3] hover:border-[#C9C1B0] text-xs font-semibold text-[#14181F] whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2"
           >
-            Dismiss
+            <span className="font-mono-num text-[#0F4A33] font-bold">{totalCards}</span>
+            <span className="text-[#5A6270] font-mono-num hidden sm:inline">
+              ID: {profile.uid}
+            </span>
           </button>
         </div>
-      )}
+      </header>
 
       {/* Main Content */}
       {view === 'village' ? (
@@ -335,14 +247,12 @@ function MainApp() {
         <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-24">
           {view === 'table' && (
             <TashTable
-              playerId={firebaseUser?.uid || clientPlayerId}
+              playerId={profile.uid}
               playerName={profile.displayName}
-              uid={firebaseUser?.uid || null}
+              uid={profile.uid}
               inventory={profile.inventory}
               initialCategory={initialJoinCode ? 'online' : 'bots'}
               initialJoinCode={initialJoinCode}
-              signingIn={signingIn}
-              onSignIn={() => void handleSignIn()}
               onSyncInventory={handleSyncInventory}
               onRecordMatchEnd={handleRecordMatchEnd}
               onOpenVillage={() => navigateTo('village')}
@@ -352,6 +262,7 @@ function MainApp() {
 
           {view === 'collection' && (
             <CollectionView
+              playerId={profile.uid}
               playerName={profile.displayName}
               inventory={profile.inventory}
               wins={profile.wins}
@@ -368,10 +279,8 @@ function MainApp() {
               players={leaderboard}
               loading={leaderboardLoading}
               error={leaderboardError}
-              currentUid={firebaseUser?.uid || null}
+              currentUid={profile.uid}
               localProfile={profile}
-              isSignedIn={Boolean(firebaseUser)}
-              onSignIn={() => void handleSignIn()}
             />
           )}
         </main>
