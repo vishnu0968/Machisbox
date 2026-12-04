@@ -141,6 +141,37 @@ class SoundEngine {
     });
   }
 
+  playShuffleRiffle(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 6; i++) {
+      const t = now + i * 0.065;
+      const bufferSize = Math.floor(ctx.sampleRate * 0.025);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let j = 0; j < bufferSize; j++) {
+        data[j] = (Math.random() * 2 - 1) * Math.exp(-j / (bufferSize * 0.3));
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(950 + i * 90, t);
+      filter.Q.setValueAtTime(1.1, t);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.22, t);
+      gain.gain.exponentialRampToValueAtTime(0.01, t + 0.025);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      noise.start(t);
+    }
+  }
+
   playVictoryFanfare(): void {
     const ctx = this.getContext();
     if (!ctx) return;
@@ -159,6 +190,51 @@ class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.36);
     });
+  }
+
+  speakText(text: string): void {
+    if (this.muted || typeof window === 'undefined') return;
+    if (typeof window.speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') {
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      const hiVoice =
+        voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en-in'));
+      if (hiVoice) {
+        utter.voice = hiVoice;
+        utter.lang = hiVoice.lang;
+      } else {
+        utter.lang = 'hi-IN';
+      }
+      utter.rate = 0.96;
+      utter.pitch = 1.0;
+      utter.volume = 1.0;
+      synth.speak(utter);
+    } catch {
+      // ignore speech synthesis errors on unsupported WebViews
+    }
+  }
+
+  speakWin(winnerName: string): void {
+    const cleanName = winnerName.trim();
+    if (!cleanName || cleanName.toLowerCase() === 'draw') {
+      this.speakText('Match draw ho gaya');
+      return;
+    }
+    this.speakText(`${cleanName} jeet gaya`);
+  }
+
+  speakMemoryResult(wasCorrect: boolean, cardName: string): void {
+    if (wasCorrect) {
+      this.speakText(`Sahi jawab, yahan par ${cardName} wala card hi hai`);
+    } else {
+      this.speakText(`Galat jawab, yahan par ${cardName} wala card hai`);
+    }
   }
 }
 

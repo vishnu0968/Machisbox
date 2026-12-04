@@ -73,6 +73,7 @@ import {
   subscribeSentRoomInvites,
 } from '../services/friendService';
 import { MatchboxCard } from './MatchboxCard';
+import { InteractiveCardGaddi } from './InteractiveCardGaddi';
 import { soundEngine } from '../utils/sound';
 
 export type PlayCategory = 'bots' | 'local' | 'online';
@@ -179,6 +180,7 @@ export const TashTable: React.FC<TashTableProps> = ({
   const [localDeciderPrivacyOpen, setLocalDeciderPrivacyOpen] = useState(false);
   const [localDealStep, setLocalDealStep] = useState(0);
   const [localMixupFlashId, setLocalMixupFlashId] = useState<string | null>(null);
+  const [deciderMixing, setDeciderMixing] = useState(false);
   const [memoryCountdownSecs, setMemoryCountdownSecs] = useState<number>(0);
   const [localMatchReveal, setLocalMatchReveal] = useState<MatchRevealState | null>(null);
   const [localBotPause, setLocalBotPause] = useState(false);
@@ -223,6 +225,8 @@ export const TashTable: React.FC<TashTableProps> = ({
   const onlineSweepTimersRef = useRef<number[]>([]);
   const onlinePrevPileRef = useRef<PlayedCardEntry[]>([]);
   const onlineLastHandledSweepTsRef = useRef<number>(0);
+  const lastSpokenWinTsRef = useRef<number>(0);
+  const lastSpokenMemoryKeyRef = useRef<string>('');
 
   // Friends & Invites local UI states
   const [invitedFriendUids, setInvitedFriendUids] = useState<Set<string>>(new Set());
@@ -633,6 +637,11 @@ export const TashTable: React.FC<TashTableProps> = ({
               const isWin = newEvent.type === 'win';
               if (isWin) {
                 soundEngine.playVictoryFanfare();
+                if (next.ruleMode === 'classic' && next.winnerName && lastSpokenWinTsRef.current !== newEvent.timestamp) {
+                  lastSpokenWinTsRef.current = newEvent.timestamp;
+                  const winName = next.winnerName;
+                  window.setTimeout(() => soundEngine.speakWin(winName), 350);
+                }
               } else if (!(newEvent.winnerId === uid && justThrewLocally)) {
                 soundEngine.playMatchSweep();
               }
@@ -718,6 +727,11 @@ export const TashTable: React.FC<TashTableProps> = ({
               }
             } else if (newEvent.type === 'win') {
               soundEngine.playVictoryFanfare();
+              if (next.ruleMode === 'classic' && next.winnerName && lastSpokenWinTsRef.current !== newEvent.timestamp) {
+                lastSpokenWinTsRef.current = newEvent.timestamp;
+                const winName = next.winnerName;
+                window.setTimeout(() => soundEngine.speakWin(winName), 350);
+              }
             } else if (newEvent.type === 'info') {
               setOnlineMatchReveal(null);
               setOnlineSweep(null);
@@ -730,6 +744,21 @@ export const TashTable: React.FC<TashTableProps> = ({
             const topEntry = next.centerPile[next.centerPile.length - 1];
             if (topEntry.playedById !== uid) {
               triggerOnlineFly(topEntry.uid, 'top');
+            }
+          }
+
+          if (
+            next.ruleMode === 'memory' &&
+            next.memoryState?.phase === 'result' &&
+            next.memoryState.selectedCardIdx !== null &&
+            next.memoryState.lastWasCorrect !== null
+          ) {
+            const cardObj = next.memoryState.board[next.memoryState.selectedCardIdx];
+            const memKey = `${next.memoryState.selectedCardIdx}_${next.lastEvent?.timestamp || ''}_${next.memoryState.lastWasCorrect}`;
+            if (cardObj && lastSpokenMemoryKeyRef.current !== memKey) {
+              lastSpokenMemoryKeyRef.current = memKey;
+              const actualName = BRAND_MAP[cardObj.brand]?.name || cardObj.brand;
+              soundEngine.speakMemoryResult(next.memoryState.lastWasCorrect, actualName);
             }
           }
 
@@ -973,7 +1002,7 @@ export const TashTable: React.FC<TashTableProps> = ({
 
     if (category === 'bots') {
       for (let i = 0; i < botCount; i++) {
-        const botCards = Math.max(15, Math.min(60, friendStartCards));
+        const botCards = Math.max(5, Math.min(300, friendStartCards));
         const botDeck = shuffleArray(
           inventoryToShuffledDeck(createCustomCountInventory(botCards)),
         );
@@ -986,8 +1015,9 @@ export const TashTable: React.FC<TashTableProps> = ({
       }
     } else {
       for (let i = 0; i < localPlayerCount - 1; i++) {
+        const oppCards = Math.max(5, Math.min(300, friendStartCards));
         const fDeck = shuffleArray(
-          inventoryToShuffledDeck(createCustomCountInventory(friendStartCards)),
+          inventoryToShuffledDeck(createCustomCountInventory(oppCards)),
         );
         initialSeats.push({
           id: `local_${i + 2}`,
@@ -1031,104 +1061,109 @@ export const TashTable: React.FC<TashTableProps> = ({
       const nextSeats = seats.map((s, idx) =>
         idx === seatIdx ? { ...s, deck: shuffleArray(s.deck) } : s,
       );
-      soundEngine.playCardSlap();
+      soundEngine.playShuffleRiffle();
       setSeats(nextSeats);
       setLocalMixupFlashId(seat.id);
       window.setTimeout(() => {
         setLocalMixupFlashId((prev) => (prev === seat.id ? null : prev));
-      }, 900);
-      setBanner({
-        type: 'info',
-        text: `${seat.name} mixed up their ${seat.deck.length} cards!`,
-      });
+      }, 620);
     },
     [localStatus, ruleMode, localDecider, localBotPause, seats],
   );
 
   const handleLocalDeciderPick = useCallback(
     (targetUid: string) => {
-      setLocalDecider((prev) => {
-        if (!prev || prev.phase !== 'choose_card') return prev;
-        const picked = prev.stack.find((c) => c.uid === targetUid);
-        if (!picked) return prev;
-        const dupCount = prev.stack.filter((c) => c.brand === picked.brand).length;
-        soundEngine.playCardSlap();
-        setLocalDeciderPrivacyOpen(false);
-        setBanner({
-          type: 'info',
-          text: `${prev.chooserName} picked ${BRAND_MAP[picked.brand]?.name}${dupCount > 1 ? ' (marked ★)' : ''}. ${prev.holderName} hides it now!`,
-        });
-        return {
-          ...prev,
-          phase: 'arrange',
-          stack: prev.stack.map((c) => ({ ...c, isTarget: c.uid === targetUid })),
-          targetUid: picked.uid,
-          targetBrand: picked.brand,
-          hasDuplicateBrand: dupCount > 1,
-        };
+      if (!localDecider || localDecider.phase !== 'choose_card') return;
+      const picked = localDecider.stack.find((c) => c.uid === targetUid);
+      if (!picked) return;
+      const dupCount = localDecider.stack.filter((c) => c.brand === picked.brand).length;
+      soundEngine.playCardSlap();
+      setLocalDeciderPrivacyOpen(false);
+      setBanner({
+        type: 'info',
+        text: `${localDecider.chooserName} picked ${BRAND_MAP[picked.brand]?.name}${dupCount > 1 ? ' (marked ★)' : ''}. ${localDecider.holderName} hides it now!`,
+      });
+      setLocalDecider({
+        ...localDecider,
+        phase: 'arrange',
+        stack: localDecider.stack.map((c) => ({ ...c, isTarget: c.uid === targetUid })),
+        targetUid: picked.uid,
+        targetBrand: picked.brand,
+        hasDuplicateBrand: dupCount > 1,
       });
     },
-    [],
+    [localDecider],
   );
 
   const handleLocalDeciderShuffle = useCallback(() => {
-    soundEngine.playCardSlap();
-    setLocalDecider((prev) => {
-      if (!prev || prev.phase !== 'arrange') return prev;
-      return { ...prev, stack: shuffleArray(prev.stack) };
+    if (!localDecider || localDecider.phase !== 'arrange') return;
+    soundEngine.playShuffleRiffle();
+    setDeciderMixing(true);
+    window.setTimeout(() => setDeciderMixing(false), 600);
+    setLocalDecider({
+      ...localDecider,
+      stack: shuffleArray(localDecider.stack),
     });
-  }, []);
+  }, [localDecider]);
 
-  const handleLocalDeciderMove = useCallback((insertIndex: number) => {
-    setLocalDecider((prev) => {
-      if (!prev || prev.phase !== 'arrange' || !prev.targetUid) return prev;
-      const curIdx = prev.stack.findIndex((c) => c.uid === prev.targetUid || c.isTarget);
-      if (curIdx < 0) return prev;
-      const clamped = Math.max(0, Math.min(prev.stack.length - 1, Math.floor(insertIndex)));
-      if (curIdx === clamped) return prev;
-      const nextStack = [...prev.stack];
+  const handleLocalDeciderMove = useCallback(
+    (insertIndex: number) => {
+      if (!localDecider || localDecider.phase !== 'arrange' || !localDecider.targetUid) return;
+      const curIdx = localDecider.stack.findIndex(
+        (c) => c.uid === localDecider.targetUid || c.isTarget,
+      );
+      if (curIdx < 0) return;
+      const clamped = Math.max(
+        0,
+        Math.min(localDecider.stack.length - 1, Math.floor(insertIndex)),
+      );
+      if (curIdx === clamped) return;
+      const nextStack = [...localDecider.stack];
       const [moved] = nextStack.splice(curIdx, 1);
       nextStack.splice(clamped, 0, moved);
-      return { ...prev, stack: nextStack };
-    });
-  }, []);
+      setLocalDecider({ ...localDecider, stack: nextStack });
+    },
+    [localDecider],
+  );
 
   const handleLocalDeciderConfirmHide = useCallback(() => {
+    if (!localDecider || localDecider.phase !== 'arrange' || !localDecider.targetUid) return;
     soundEngine.playCardSlap();
-    setLocalDecider((prev) => {
-      if (!prev || prev.phase !== 'arrange' || !prev.targetUid) return prev;
-      setBanner({
-        type: 'info',
-        text: `Hidden! ${prev.chooserName}, choose Tera or Mera side to start dealing!`,
-      });
-      return { ...prev, phase: 'choose_starter' };
+    setBanner({
+      type: 'info',
+      text: `Hidden! ${localDecider.chooserName}, choose Tera or Mera side to start dealing!`,
     });
-  }, []);
+    setLocalDecider({ ...localDecider, phase: 'choose_starter' });
+  }, [localDecider]);
 
-  const handleLocalDeciderChooseStarter = useCallback((starterSide: 'chooser' | 'holder') => {
-    soundEngine.playCardSlap();
-    setLocalDealStep(0);
-    setLocalDecider((prev) => {
-      if (!prev || prev.phase !== 'choose_starter') return prev;
-      const targetIdx = prev.stack.findIndex((c) => c.uid === prev.targetUid || c.isTarget);
-      if (targetIdx < 0) return prev;
+  const handleLocalDeciderChooseStarter = useCallback(
+    (starterSide: 'chooser' | 'holder') => {
+      if (!localDecider || localDecider.phase !== 'choose_starter') return;
+      const targetIdx = localDecider.stack.findIndex(
+        (c) => c.uid === localDecider.targetUid || c.isTarget,
+      );
+      if (targetIdx < 0) return;
+      soundEngine.playCardSlap();
+      setLocalDealStep(0);
       const winningSide: 'chooser' | 'holder' =
         targetIdx % 2 === 0 ? starterSide : starterSide === 'chooser' ? 'holder' : 'chooser';
-      const winnerId = winningSide === 'holder' ? prev.holderId : prev.chooserId;
-      const winnerName = winningSide === 'holder' ? prev.holderName : prev.chooserName;
+      const winnerId = winningSide === 'holder' ? localDecider.holderId : localDecider.chooserId;
+      const winnerName =
+        winningSide === 'holder' ? localDecider.holderName : localDecider.chooserName;
       setBanner({
         type: 'info',
-        text: `${prev.chooserName} called ${starterSide === 'chooser' ? `${prev.chooserName} (Mera)` : `${prev.holderName} (Tera)`} first — Dealing Tera-Mera!`,
+        text: `${localDecider.chooserName} called ${starterSide === 'chooser' ? `${localDecider.chooserName} (Mera)` : `${localDecider.holderName} (Tera)`} first — Dealing Tera-Mera!`,
       });
-      return {
-        ...prev,
+      setLocalDecider({
+        ...localDecider,
         phase: 'dealing',
         starterSide,
         winnerId,
         winnerName,
-      };
-    });
-  }, []);
+      });
+    },
+    [localDecider],
+  );
 
   const handleLocalDeciderComplete = useCallback(() => {
     if (!localDecider || localDecider.phase !== 'dealing' || !localDecider.starterSide) return;
@@ -1157,6 +1192,8 @@ export const TashTable: React.FC<TashTableProps> = ({
     }
 
     soundEngine.playVictoryFanfare();
+    const wName = winSeat.name;
+    window.setTimeout(() => soundEngine.speakWin(wName), 350);
     setSeats(nextSeats);
     const mySeat = nextSeats.find((s) => s.id === playerId);
     if (mySeat) {
@@ -1236,11 +1273,13 @@ export const TashTable: React.FC<TashTableProps> = ({
 
         if (wonGame) {
           soundEngine.playVictoryFanfare();
+          const winName = alive[0].name;
+          window.setTimeout(() => soundEngine.speakWin(winName), 350);
           setLocalWinner({ id: alive[0].id, name: alive[0].name });
           setLocalStatus('finished');
           setBanner({
             type: 'win',
-            text: `${alive[0].name} matched ${BRAND_MAP[thrown].name} (+${lootCount}) and won with ${alive[0].deck.length} cards!`,
+            text: `${alive[0].name} won with ${alive[0].deck.length} cards!`,
           });
         } else {
           setBanner({
@@ -1431,17 +1470,18 @@ export const TashTable: React.FC<TashTableProps> = ({
       );
       const remaining = nextBoard.filter((c) => c.claimedById === null).length;
 
+      const actualName = BRAND_MAP[targetCard.brand].name;
+      const guessName = BRAND_MAP[guessedBrand].name;
+
       if (wasCorrect) {
         soundEngine.playMatchSweep();
       } else {
         soundEngine.playCardSlap();
       }
+      soundEngine.speakMemoryResult(wasCorrect, actualName);
 
       setSeats(nextSeats);
       onSyncRef.current(deckToInventory(nextSeats[0].deck));
-
-      const actualName = BRAND_MAP[targetCard.brand].name;
-      const guessName = BRAND_MAP[guessedBrand].name;
 
       setLocalMemory({
         ...localMemory,
@@ -1466,7 +1506,7 @@ export const TashTable: React.FC<TashTableProps> = ({
             leaders.push(s);
           }
         }
-        soundEngine.playVictoryFanfare();
+        window.setTimeout(() => soundEngine.playVictoryFanfare(), 900);
         if (leaders.length === 1) {
           setLocalWinner({ id: leaders[0].id, name: leaders[0].name });
           setBanner({
@@ -2369,6 +2409,12 @@ export const TashTable: React.FC<TashTableProps> = ({
                 type="button"
                 onClick={() => onMoveTarget(idx)}
                 className={`relative rounded-md p-0.5 flex flex-col items-center gap-0.5 border transition-colors cursor-pointer ${
+                  deciderMixing
+                    ? idx % 2 === 0
+                      ? 'animate-gaddi-shuffle-left'
+                      : 'animate-gaddi-shuffle-right'
+                    : ''
+                } ${
                   card.isTarget
                     ? 'bg-[#F59E0B]/20 border-[#F59E0B] ring-1 ring-[#F59E0B]'
                     : 'bg-[#111E19] border-[#243930] hover:border-[#F59E0B]/60'
@@ -2558,7 +2604,6 @@ export const TashTable: React.FC<TashTableProps> = ({
 
   const isOnlinePlaying = category === 'online' && onlineRoom !== null;
   const activePile = isOnlinePlaying ? onlineRoom.centerPile : centerPile;
-  const activeTopCard = activePile.length > 0 ? activePile[activePile.length - 1] : null;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2584,9 +2629,9 @@ export const TashTable: React.FC<TashTableProps> = ({
           ruleMode === 'classic' &&
           !localDecider
         ) {
-          if (turnIndex === 0) {
+          if (seats[turnIndex] && !seats[turnIndex].isBot) {
             e.preventDefault();
-            executeLocalPlay(0);
+            executeLocalPlay(turnIndex);
           }
         }
       }
@@ -2622,7 +2667,8 @@ export const TashTable: React.FC<TashTableProps> = ({
 
       return (
         <div className="space-y-4">
-          <div className="club-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          {room.status !== 'playing' && (
+            <div className="club-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
             <div className="flex items-center gap-3 text-sm">
               <span className="text-[#A1B0A8] font-medium">Room Code</span>
               <span className="font-mono-num font-bold text-lg tracking-widest text-[#F59E0B]">
@@ -2675,6 +2721,7 @@ export const TashTable: React.FC<TashTableProps> = ({
               </button>
             </div>
           </div>
+          )}
 
           {onlineError && (
             <div className="bg-[#2C1215] border border-[#7F1D1D] text-[#FECACA] text-sm rounded-xl px-4 py-2.5">
@@ -2940,9 +2987,42 @@ export const TashTable: React.FC<TashTableProps> = ({
           {room.status !== 'lobby' && (() => {
             const onlineMem = room.ruleMode === 'memory' ? room.memoryState : null;
             const mySeatIdx = room.players.findIndex((p) => p.id === playerId);
+            const isMinimalClassic = !onlineMem && !onlineDecider && room.status === 'playing';
             return (
-              <div className="felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 text-[#F7F2E7]">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 text-[#F7F2E7]">
+                {/* Minimal Back Icon + Opponent Strip: Name + Total Cards Only */}
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const codeToLeave = room.code;
+                      setOnlineRoom(null);
+                      setActiveRoomCode(null);
+                      setOnlineMatchReveal(null);
+                      try {
+                        sessionStorage.removeItem('matchbox_active_room');
+                      } catch {
+                        // ignore
+                      }
+                      if (uid) {
+                        void leaveOnlineRoom(codeToLeave, uid).catch(() => undefined);
+                      }
+                    }}
+                    aria-label="Leave Room"
+                    className="w-10 h-10 shrink-0 rounded-xl bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] flex items-center justify-center text-[#F7F2E7] cursor-pointer transition-colors"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+
+                  <div
+                    className={`flex-1 grid gap-2 ${
+                      opponents.length <= 1
+                        ? 'grid-cols-1'
+                        : opponents.length === 2
+                          ? 'grid-cols-2'
+                          : 'grid-cols-3'
+                    }`}
+                  >
                   {opponents.map((opp) => {
                     const oppIdx = room.players.findIndex((p) => p.id === opp.id);
                     const isTurn = onlineMem
@@ -2952,71 +3032,44 @@ export const TashTable: React.FC<TashTableProps> = ({
                       : room.status === 'playing' &&
                         room.players[room.currentTurnIndex]?.id === opp.id;
 
-                    const oppSubtitle = onlineMem
-                      ? onlineMem.phase === 'reveal'
-                        ? 'Studying cards...'
-                        : onlineMem.askerIndex === oppIdx
-                          ? onlineMem.phase === 'ask'
-                            ? 'Picking card to ask...'
-                            : 'Asking'
-                          : onlineMem.guesserIndex === oppIdx
-                            ? onlineMem.phase === 'guess'
-                              ? 'Guessing card...'
-                              : 'Guesser'
-                            : 'Waiting'
-                      : isTurn
-                        ? 'Playing turn...'
-                        : opp.cardCount === 0
-                          ? 'Out of cards'
-                          : 'Waiting';
-
                     const oppValue = onlineMem
                       ? onlineMem.scores[opp.id] || 0
                       : opp.cardCount;
-                    const oppLabel = onlineMem ? 'Won' : 'Cards';
 
                     return (
                       <div
                         key={opp.id}
-                        className={`rounded-xl px-4 py-3 border transition-colors space-y-2 ${
+                        className={`rounded-xl px-4 py-2.5 border transition-colors ${
                           isTurn
                             ? 'bg-[#0B1712]/85 border-[#F59E0B]'
-                            : 'bg-[#0B1712]/55 border-[#243930]'
+                            : 'bg-[#0B1712]/60 border-[#243930]'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <div className="text-sm font-semibold text-[#F7F2E7] flex items-center gap-2">
-                              <span>{opp.name}</span>
-                              {!opp.connected && (
-                                <span className="text-[10px] text-[#A1B0A8]">(Offline)</span>
-                              )}
-                            </div>
-                            <div className="text-xs text-[#CBD5CF] mt-0.5">{oppSubtitle}</div>
-                          </div>
-                          <div className="text-right">
-                            <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
-                              {oppValue}
-                            </div>
-                            <div className="text-[10px] text-[#A1B0A8] uppercase">{oppLabel}</div>
-                          </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-[#F7F2E7] truncate">
+                            {opp.name}
+                          </span>
+                          <span className="font-mono-num text-xl font-extrabold text-[#F59E0B]">
+                            {oppValue}
+                          </span>
                         </div>
-                        <div className="pt-1 border-t border-[#243930]">
-                          {renderFriendButton(opp.id, opp.name, true)}
-                        </div>
+                        {room.status === 'finished' && (
+                          <div className="pt-1.5 mt-1.5 border-t border-[#243930]">
+                            {renderFriendButton(opp.id, opp.name, true)}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
+                  </div>
                 </div>
 
-                {room.lastEvent && (
+                {onlineMem && room.lastEvent && (
                   <div
                     className={`text-center py-2 px-4 rounded-xl text-sm font-semibold border ${
                       room.lastEvent.type === 'match' || room.lastEvent.type === 'win'
                         ? 'bg-[#F59E0B]/15 border-[#F59E0B]/55 text-[#FDE68A]'
-                        : room.lastEvent.type === 'penalty'
-                          ? 'bg-[#2C1215]/90 border-[#7F1D1D] text-[#FECACA]'
-                          : 'bg-[#0B1712]/65 border-[#243930] text-[#F7F2E7]'
+                        : 'bg-[#0B1712]/65 border-[#243930] text-[#F7F2E7]'
                     }`}
                   >
                     {room.lastEvent.message}
@@ -3061,11 +3114,16 @@ export const TashTable: React.FC<TashTableProps> = ({
                       void pickOnlineDeciderCard(room.code, uid, cardUid).catch((err) =>
                         setOnlineError(err instanceof Error ? err.message : 'Pick failed.'),
                       ),
-                    onShuffleStack: () =>
-                      uid &&
-                      void shuffleOnlineDeciderStack(room.code, uid).catch((err) =>
-                        setOnlineError(err instanceof Error ? err.message : 'Mixup failed.'),
-                      ),
+                    onShuffleStack: () => {
+                      soundEngine.playShuffleRiffle();
+                      setDeciderMixing(true);
+                      window.setTimeout(() => setDeciderMixing(false), 600);
+                      if (uid) {
+                        void shuffleOnlineDeciderStack(room.code, uid).catch((err) =>
+                          setOnlineError(err instanceof Error ? err.message : 'Mixup failed.'),
+                        );
+                      }
+                    },
                     onMoveTarget: (insertIndex) =>
                       uid &&
                       void moveOnlineDeciderTarget(room.code, uid, insertIndex).catch((err) =>
@@ -3091,7 +3149,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                       ),
                   })
                 ) : (
-                  <div className="flex flex-col items-center justify-center py-4 relative min-h-[220px]">
+                  <div className="flex flex-col items-center justify-center py-6 relative min-h-[210px]">
                     {onlineSweep ? (
                       <>
                         <div
@@ -3138,194 +3196,137 @@ export const TashTable: React.FC<TashTableProps> = ({
                         </div>
 
                         <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
-                          MATCH! {onlineSweep.winnerName} +{onlineSweep.lootCount} Cards
+                          {onlineSweep.winnerName} +{onlineSweep.lootCount}
                         </div>
                       </>
                     ) : showOnlineReveal ? (
                       renderMatchRevealShowcase(onlineMatchReveal)
+                    ) : room.status === 'finished' ? (
+                      <div className="bg-[#0B1712]/88 border border-[#F59E0B] rounded-2xl px-6 py-4 text-center space-y-1 animate-match-flash">
+                        <div className="text-xl font-display font-extrabold text-[#FDE68A]">
+                          {room.winnerName === 'Draw'
+                            ? 'Match Draw!'
+                            : `${room.winnerName} Jit Gyaa!`}
+                        </div>
+                      </div>
                     ) : (
-                      <>
-                        <div className="relative w-32 h-40 flex items-center justify-center">
-                          {activePile.length === 0 ? (
-                            <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/45 bg-[#0A1A13]/65 flex flex-col items-center justify-center text-center p-2">
-                              <span className="text-xs text-[#FDE68A] font-medium">Empty Pile</span>
-                              <span className="text-[11px] text-[#CBD5CF] mt-1">
-                                Throw First Card
-                              </span>
-                            </div>
-                          ) : (
-                            activePile.slice(-3).map((entry, idx, arr) => {
-                              const fromTop = arr.length - 1 - idx;
-                              const stackPosClass =
-                                fromTop === 2
-                                  ? '-translate-y-1.5 z-10'
-                                  : fromTop === 1
-                                    ? '-translate-y-0.5 z-20'
-                                    : 'translate-y-0 z-30';
-                              const isFlyingTop =
-                                idx === arr.length - 1 && onlineFlyingCard?.uid === entry.uid;
-                              const flyClass = isFlyingTop
-                                ? onlineFlyingCard.side === 'bottom'
-                                  ? 'animate-card-throw-bottom'
-                                  : 'animate-card-throw-top'
-                                : '';
-                              return (
-                                <div
-                                  key={entry.uid}
-                                  className={`absolute ${stackPosClass} ${flyClass}`}
-                                >
-                                  <MatchboxCard brand={entry.brand} size="lg" />
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-
-                        <div className="mt-4 inline-flex items-center gap-3 text-xs text-[#F7F2E7] font-mono-num bg-[#0B1712]/75 border border-[#243930] px-3.5 py-1.5 rounded-xl">
-                          <span>Table Pile: {activePile.length} Cards</span>
-                          {activeTopCard && (
-                            <>
-                              <span aria-hidden="true" className="text-[#4B6B5C]">·</span>
-                              <span>
-                                Top: {BRAND_MAP[activeTopCard.brand]?.name || activeTopCard.brand} (
-                                {activeTopCard.playedByName})
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </>
+                      <div className="relative w-32 h-40 flex items-center justify-center">
+                        {activePile.length === 0 ? (
+                          <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" />
+                        ) : (
+                          activePile.slice(-3).map((entry, idx, arr) => {
+                            const fromTop = arr.length - 1 - idx;
+                            const stackPosClass =
+                              fromTop === 2
+                                ? '-translate-y-1.5 z-10'
+                                : fromTop === 1
+                                  ? '-translate-y-0.5 z-20'
+                                  : 'translate-y-0 z-30';
+                            const isFlyingTop =
+                              idx === arr.length - 1 && onlineFlyingCard?.uid === entry.uid;
+                            const flyClass = isFlyingTop
+                              ? onlineFlyingCard.side === 'bottom'
+                                ? 'animate-card-throw-bottom'
+                                : 'animate-card-throw-top'
+                              : '';
+                            return (
+                              <div
+                                key={entry.uid}
+                                className={`absolute ${stackPosClass} ${flyClass}`}
+                              >
+                                <MatchboxCard brand={entry.brand} size="lg" />
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
 
-                <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    <div className="relative">
-                      {mySeat && mySeat.cardCount > 0 ? (
-                        <MatchboxCard
-                          brand="nandi_red"
-                          faceDown
-                          size="sm"
-                          onClick={!onlineMem && isMyTurn && uid ? handleOnlinePlayMove : undefined}
-                          className={
-                            !onlineMem && isMyTurn
-                              ? 'ring-2 ring-[#F59E0B] hover:-translate-y-1 transition-transform'
-                              : 'opacity-75'
-                          }
-                        />
-                      ) : (
-                        <div className="w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] text-[#FECACA] text-center px-1">
-                          0 Cards
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-sm font-bold text-[#F7F2E7]">{playerName} (You)</div>
-                      {onlineMem ? (
-                        <div className="flex items-baseline gap-2.5">
-                          <span className="font-mono-num text-2xl font-bold text-[#F59E0B]">
-                            {onlineMem.scores[playerId] || 0} Won
-                          </span>
-                          <span className="text-xs text-[#A1B0A8] font-mono-num">
-                            Reserve: {mySeat?.cardCount ?? totalMyCards}
-                          </span>
-                        </div>
-                      ) : (
+                {room.status === 'playing' ? (
+                  onlineMem ? (
+                    <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-bold text-[#F7F2E7]">{playerName}</div>
                         <div className="font-mono-num text-2xl font-bold text-[#F59E0B]">
-                          {mySeat?.cardCount ?? totalMyCards} Cards
+                          {onlineMem.scores[playerId] || 0} Won
                         </div>
-                      )}
+                      </div>
+                      <span
+                        className={`px-4 py-2 rounded-xl font-display font-bold text-xs border ${
+                          (onlineMem.phase === 'ask' && onlineMem.askerIndex === mySeatIdx) ||
+                          (onlineMem.phase === 'guess' && onlineMem.guesserIndex === mySeatIdx)
+                            ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                            : 'bg-[#162620] text-[#CBD5CF] border-[#243930]'
+                        }`}
+                      >
+                        {onlineMem.phase === 'reveal'
+                          ? 'Memorize Cards'
+                          : onlineMem.phase === 'ask' && onlineMem.askerIndex === mySeatIdx
+                            ? 'Your Turn: Tap Card to Ask'
+                            : onlineMem.phase === 'guess' && onlineMem.guesserIndex === mySeatIdx
+                              ? 'Your Turn: Guess Card'
+                              : onlineMem.phase === 'result'
+                                ? 'Revealing Card...'
+                                : 'Opponent Turn...'}
+                      </span>
                     </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {room.status === 'playing' ? (
-                      onlineMem ? (
-                        <span
-                          className={`px-4 py-2 rounded-xl font-display font-bold text-xs border ${
-                            (onlineMem.phase === 'ask' && onlineMem.askerIndex === mySeatIdx) ||
-                            (onlineMem.phase === 'guess' && onlineMem.guesserIndex === mySeatIdx)
-                              ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
-                              : 'bg-[#162620] text-[#CBD5CF] border-[#243930]'
-                          }`}
-                        >
-                          {onlineMem.phase === 'reveal'
-                            ? 'Memorize Cards'
-                            : onlineMem.phase === 'ask' && onlineMem.askerIndex === mySeatIdx
-                              ? 'Your Turn: Tap Card to Ask'
-                              : onlineMem.phase === 'guess' && onlineMem.guesserIndex === mySeatIdx
-                                ? 'Your Turn: Guess Card'
-                                : onlineMem.phase === 'result'
-                                  ? 'Revealing Card...'
-                                  : 'Opponent Turn...'}
-                        </span>
-                      ) : onlineDecider ? (
-                        <span className="px-4 py-2 rounded-xl font-display font-bold text-xs bg-[#F59E0B]/15 text-[#FDE68A] border border-[#F59E0B]/50">
-                          Tera-Mera Decider Active
-                        </span>
-                      ) : (
-                        <>
-                          {mySeat && mySeat.cardCount > 1 && uid && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                soundEngine.playCardSlap();
-                                setOnlineMixupFlash(true);
-                                window.setTimeout(() => setOnlineMixupFlash(false), 850);
-                                void mixupOnlineDeck(room.code, uid).catch((err) =>
-                                  setOnlineError(
-                                    err instanceof Error ? err.message : 'Mixup failed.',
-                                  ),
-                                );
-                              }}
-                              className="min-h-[48px] px-4 py-3 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Shuffle className="w-4 h-4 text-[#F59E0B]" />
-                              <span>{onlineMixupFlash ? 'Mixed!' : 'Mixup'}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={!isMyTurn || !uid}
-                            onClick={handleOnlinePlayMove}
-                            className={`min-h-[48px] px-7 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${
-                              isMyTurn
-                                ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white shadow-lg active:scale-95'
-                                : 'bg-[#162620] border border-[#243930] text-[#6E8077] cursor-not-allowed'
-                            }`}
-                          >
-                            {isMyTurn ? 'Throw Card' : 'Opponent Turn...'}
-                          </button>
-                        </>
-                      )
-                    ) : (
-                      <>
-                        {room.hostId === playerId && (
-                          <button
-                            type="button"
-                            disabled={onlineBusy || !uid}
-                            onClick={() =>
-                              uid &&
-                              void handleOnlineAction(() => startOnlineMatch(room.code, uid))
-                            }
-                            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                            <span>Play Again</span>
-                          </button>
-                        )}
+                  ) : isMinimalClassic ? (
+                    <InteractiveCardGaddi
+                      cardCount={mySeat?.cardCount ?? totalMyCards}
+                      playerName={playerName}
+                      canThrow={Boolean(isMyTurn && uid)}
+                      isMixing={onlineMixupFlash}
+                      showMixup={Boolean(mySeat && mySeat.cardCount > 1 && uid)}
+                      onThrow={handleOnlinePlayMove}
+                      onMixup={() => {
+                        if (!uid) return;
+                        soundEngine.playShuffleRiffle();
+                        setOnlineMixupFlash(true);
+                        window.setTimeout(() => setOnlineMixupFlash(false), 620);
+                        void mixupOnlineDeck(room.code, uid).catch((err) =>
+                          setOnlineError(
+                            err instanceof Error ? err.message : 'Mixup failed.',
+                          ),
+                        );
+                      }}
+                    />
+                  ) : null
+                ) : (
+                  <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-[#F7F2E7]">{playerName}</div>
+                      <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
+                        {mySeat?.cardCount ?? totalMyCards}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {room.hostId === playerId && (
                         <button
                           type="button"
-                          onClick={onOpenVillage}
-                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer"
+                          disabled={onlineBusy || !uid}
+                          onClick={() =>
+                            uid &&
+                            void handleOnlineAction(() => startOnlineMatch(room.code, uid))
+                          }
+                          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
                         >
-                          <Trees className="w-4 h-4" />
-                          <span>Go for Card Search in Village</span>
+                          <RotateCcw className="w-4 h-4" />
+                          <span>Play Again</span>
                         </button>
-                      </>
-                    )}
+                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenVillage}
+                        className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer"
+                      >
+                        <Trees className="w-4 h-4" />
+                        <span>Village Search</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             );
           })()}
@@ -3335,31 +3336,31 @@ export const TashTable: React.FC<TashTableProps> = ({
 
     if (localStatus !== 'setup') {
       const mySeat = seats[0];
-      const otherSeats = seats.slice(1);
-      const isPlayer1Turn =
+      const activeHumanSeatIdx =
+        category === 'local' && localStatus === 'playing' && !seats[turnIndex]?.isBot
+          ? turnIndex
+          : 0;
+      const bottomSeat = seats[activeHumanSeatIdx] || mySeat;
+      const otherSeats =
+        category === 'local' && ruleMode === 'classic' && localStatus === 'playing'
+          ? seats.filter((_, idx) => idx !== activeHumanSeatIdx)
+          : seats.slice(1);
+      const canSwipeBottom =
         localStatus === 'playing' &&
         ruleMode === 'classic' &&
         !localDecider &&
-        turnIndex === 0 &&
-        !localBotPause;
+        !localBotPause &&
+        turnIndex === activeHumanSeatIdx &&
+        Boolean(bottomSeat && bottomSeat.deck.length > 0);
       const showLocalReveal =
         localMatchReveal && centerPile.length === 0 && !localSweep && !localDecider;
       const activeLocalMem = ruleMode === 'memory' ? localMemory : null;
+      const isMinimalClassic = !activeLocalMem && !localDecider && localStatus === 'playing';
 
       return (
-        <div className="felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 text-[#F7F2E7]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-[#CBD5CF] flex items-center gap-2 bg-[#0B1712]/75 border border-[#243930] px-3 py-1.5 rounded-lg">
-              <span className="font-semibold text-[#FDE68A]">
-                {category === 'bots' ? 'VS Computer' : 'Local Pass & Play'}
-              </span>
-              <span aria-hidden="true" className="text-[#4B6B5C]">·</span>
-              <span>
-                {ruleMode === 'memory'
-                  ? `Memory Guess (${activeLocalMem?.cardsPerPlayer ?? memoryCardsPerPlayer} each)`
-                  : 'Classic Match-to-Win'}
-              </span>
-            </div>
+        <div className="felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 text-[#F7F2E7]">
+          {/* Top Bar: Minimal Back Icon + Opponents (Name & Total Cards ONLY) */}
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => {
@@ -3374,109 +3375,69 @@ export const TashTable: React.FC<TashTableProps> = ({
                 setLocalDealStep(0);
                 setLocalStatus('setup');
               }}
-              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] text-xs font-semibold text-[#F7F2E7] cursor-pointer transition-colors"
+              aria-label="Leave Match"
+              className="w-10 h-10 shrink-0 rounded-xl bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] flex items-center justify-center text-[#F7F2E7] cursor-pointer transition-colors"
             >
-              Change Mode
+              <ArrowLeft className="w-4 h-4" />
             </button>
-          </div>
 
-          <div
-            className={`grid gap-3 ${
-              otherSeats.length === 1
-                ? 'grid-cols-1 max-w-md mx-auto w-full'
-                : otherSeats.length === 2
-                  ? 'grid-cols-1 sm:grid-cols-2'
-                  : 'grid-cols-1 sm:grid-cols-3'
-            }`}
-          >
-            {otherSeats.map((seat) => {
-              const seatIdx = seats.findIndex((s) => s.id === seat.id);
-              const isSeatTurn = activeLocalMem
-                ? localStatus === 'playing' &&
-                  ((activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === seatIdx) ||
-                    (activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === seatIdx))
-                : localStatus === 'playing' && turnIndex === seatIdx;
-              return (
-                <div
-                  key={seat.id}
-                  className={`rounded-xl px-4 py-3 border transition-colors flex items-center justify-between gap-3 ${
-                    isSeatTurn
-                      ? 'bg-[#0B1712]/85 border-[#F59E0B]'
-                      : 'bg-[#0B1712]/55 border-[#243930]'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-bold text-[#F7F2E7]">{seat.name}</div>
-                    <div className="text-xs text-[#CBD5CF] font-mono-num mt-0.5">
-                      {activeLocalMem
-                        ? `${activeLocalMem.scores[seat.id] || 0} Won`
-                        : `${seat.deck.length} Cards`}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {!activeLocalMem && !seat.isBot && !localDecider && localStatus === 'playing' && (
-                      <>
-                        {seat.deck.length > 1 && (
+            <div
+              className={`flex-1 grid gap-2 ${
+                otherSeats.length <= 1
+                  ? 'grid-cols-1'
+                  : otherSeats.length === 2
+                    ? 'grid-cols-2'
+                    : 'grid-cols-3'
+              }`}
+            >
+              {otherSeats.map((seat) => {
+                const seatIdx = seats.findIndex((s) => s.id === seat.id);
+                const isSeatTurn = activeLocalMem
+                  ? localStatus === 'playing' &&
+                    ((activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === seatIdx) ||
+                      (activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === seatIdx))
+                  : localStatus === 'playing' && turnIndex === seatIdx;
+                return (
+                  <div
+                    key={seat.id}
+                    className={`rounded-xl px-3.5 py-2 border transition-colors flex items-center justify-between gap-2 ${
+                      isSeatTurn
+                        ? 'bg-[#0B1712]/85 border-[#F59E0B]'
+                        : 'bg-[#0B1712]/60 border-[#243930]'
+                    }`}
+                  >
+                    <span className="text-sm font-bold text-[#F7F2E7] truncate">{seat.name}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!activeLocalMem &&
+                        !seat.isBot &&
+                        !localDecider &&
+                        localStatus === 'playing' &&
+                        seat.deck.length > 1 && (
                           <button
                             type="button"
                             onClick={() => handleLocalMixupDeck(seatIdx)}
-                            className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-xs font-semibold text-[#FDE68A] flex items-center gap-1 cursor-pointer transition-colors"
+                            className="px-2 py-1 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-[11px] font-semibold text-[#FDE68A] flex items-center gap-1 cursor-pointer"
                           >
-                            <Shuffle className="w-3.5 h-3.5 text-[#F59E0B]" />
-                            <span>{localMixupFlashId === seat.id ? 'Mixed!' : 'Mixup'}</span>
+                            <Shuffle className="w-3 h-3 text-[#F59E0B]" />
+                            <span>Mixup</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          disabled={!isSeatTurn}
-                          onClick={() => executeLocalPlay(seatIdx)}
-                          className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                            isSeatTurn
-                              ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white'
-                              : 'bg-[#162620] text-[#6E8077] cursor-not-allowed'
-                          }`}
-                        >
-                          Throw
-                        </button>
-                      </>
-                    )}
-                    {activeLocalMem && (
-                      <span className="text-xs font-medium text-[#FDE68A]">
-                        {activeLocalMem.phase === 'reveal'
-                          ? 'Studying...'
-                          : activeLocalMem.askerIndex === seatIdx
-                            ? activeLocalMem.phase === 'ask'
-                              ? 'Asking...'
-                              : 'Asker'
-                            : activeLocalMem.guesserIndex === seatIdx
-                              ? activeLocalMem.phase === 'guess'
-                                ? 'Guessing...'
-                                : 'Guesser'
-                              : seat.isBot
-                                ? 'Bot'
-                                : 'Waiting'}
+                      <span className="font-mono-num text-xl font-extrabold text-[#F59E0B]">
+                        {activeLocalMem ? activeLocalMem.scores[seat.id] || 0 : seat.deck.length}
                       </span>
-                    )}
-                    {!activeLocalMem && seat.isBot && (
-                      <span className="text-xs font-medium text-[#A1B0A8]">
-                        {isSeatTurn ? 'Playing...' : seat.deck.length === 0 ? 'Out' : 'Bot'}
-                      </span>
-                    )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
 
-          {banner && (
+          {activeLocalMem && banner && (
             <div
               className={`text-center py-2 px-4 rounded-xl text-sm font-semibold border ${
                 banner.type === 'match' || banner.type === 'win'
                   ? 'bg-[#F59E0B]/20 border-[#F59E0B]/55 text-[#FDE68A]'
-                  : banner.type === 'penalty'
-                    ? 'bg-[#2C1215]/90 border-[#7F1D1D] text-[#FECACA]'
-                    : 'bg-[#0B1712]/80 border-[#243930] text-[#F7F2E7]'
+                  : 'bg-[#0B1712]/80 border-[#243930] text-[#F7F2E7]'
               }`}
             >
               {banner.text}
@@ -3517,7 +3478,7 @@ export const TashTable: React.FC<TashTableProps> = ({
               onCompleteResolve: handleLocalDeciderComplete,
             })
           ) : (
-            <div className="flex flex-col items-center justify-center py-4 min-h-[220px]">
+            <div className="flex flex-col items-center justify-center py-6 min-h-[210px]">
               {localSweep ? (
                 <>
                   <div
@@ -3562,184 +3523,129 @@ export const TashTable: React.FC<TashTableProps> = ({
                   </div>
 
                   <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
-                    MATCH! {localSweep.winnerName} +{localSweep.lootCount} Cards
+                    {localSweep.winnerName} +{localSweep.lootCount}
                   </div>
                 </>
               ) : showLocalReveal ? (
                 renderMatchRevealShowcase(localMatchReveal)
+              ) : localStatus === 'finished' ? (
+                <div className="bg-[#0B1712]/88 border border-[#F59E0B] rounded-2xl px-6 py-4 text-center space-y-1 animate-match-flash">
+                  <div className="text-xl font-display font-extrabold text-[#FDE68A]">
+                    {localWinner?.id === 'draw'
+                      ? 'Match Draw!'
+                      : `${localWinner?.name || 'Player'} Jit Gyaa!`}
+                  </div>
+                </div>
               ) : (
-                <>
-                  <div className="relative w-32 h-40 flex items-center justify-center">
-                    {centerPile.length === 0 ? (
-                      <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/45 bg-[#0A1A13]/65 flex flex-col items-center justify-center text-center p-2">
-                        <span className="text-xs text-[#FDE68A] font-medium">Empty Pile</span>
-                        <span className="text-[11px] text-[#CBD5CF] mt-1">Throw a Card</span>
-                      </div>
-                    ) : (
-                      centerPile.slice(-3).map((entry, idx, arr) => {
-                        const fromTop = arr.length - 1 - idx;
-                        const stackPosClass =
-                          fromTop === 2
-                            ? '-translate-y-1.5 z-10'
-                            : fromTop === 1
-                              ? '-translate-y-0.5 z-20'
-                              : 'translate-y-0 z-30';
-                        const isFlyingTop =
-                          idx === arr.length - 1 && localFlyingCard?.uid === entry.uid;
-                        const flyClass = isFlyingTop
-                          ? localFlyingCard.side === 'bottom'
-                            ? 'animate-card-throw-bottom'
-                            : 'animate-card-throw-top'
-                          : '';
-                        return (
-                          <div
-                            key={entry.uid}
-                            className={`absolute ${stackPosClass} ${flyClass}`}
-                          >
-                            <MatchboxCard brand={entry.brand} size="lg" />
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  <div className="mt-4 inline-flex items-center gap-3 text-xs text-[#F7F2E7] font-mono-num bg-[#0B1712]/75 border border-[#243930] px-3.5 py-1.5 rounded-xl">
-                    <span>Table Pile: {centerPile.length} Cards</span>
-                    {activeTopCard && (
-                      <>
-                        <span aria-hidden="true" className="text-[#4B6B5C]">·</span>
-                        <span>
-                          Top: {BRAND_MAP[activeTopCard.brand]?.name || activeTopCard.brand} (
-                          {activeTopCard.playedByName})
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </>
+                <div className="relative w-32 h-40 flex items-center justify-center">
+                  {centerPile.length === 0 ? (
+                    <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" />
+                  ) : (
+                    centerPile.slice(-3).map((entry, idx, arr) => {
+                      const fromTop = arr.length - 1 - idx;
+                      const stackPosClass =
+                        fromTop === 2
+                          ? '-translate-y-1.5 z-10'
+                          : fromTop === 1
+                            ? '-translate-y-0.5 z-20'
+                            : 'translate-y-0 z-30';
+                      const isFlyingTop =
+                        idx === arr.length - 1 && localFlyingCard?.uid === entry.uid;
+                      const flyClass = isFlyingTop
+                        ? localFlyingCard.side === 'bottom'
+                          ? 'animate-card-throw-bottom'
+                          : 'animate-card-throw-top'
+                        : '';
+                      return (
+                        <div
+                          key={entry.uid}
+                          className={`absolute ${stackPosClass} ${flyClass}`}
+                        >
+                          <MatchboxCard brand={entry.brand} size="lg" />
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               )}
             </div>
           )}
 
-          <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              {mySeat && mySeat.deck.length > 0 ? (
-                <MatchboxCard
-                  brand="nandi_red"
-                  faceDown
-                  size="sm"
-                  onClick={!activeLocalMem && isPlayer1Turn ? () => executeLocalPlay(0) : undefined}
-                  className={
-                    !activeLocalMem && isPlayer1Turn
-                      ? 'ring-2 ring-[#F59E0B] hover:-translate-y-1 transition-transform'
-                      : 'opacity-75'
-                  }
-                />
-              ) : (
-                <div className="w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] text-[#FECACA] text-center px-1">
-                  0 Cards
-                </div>
-              )}
-
-              <div>
-                <div className="text-sm font-bold text-[#F7F2E7]">{mySeat?.name} (You)</div>
-                {activeLocalMem ? (
-                  <div className="flex items-baseline gap-2.5">
-                    <span className="font-mono-num text-2xl font-bold text-[#F59E0B]">
-                      {activeLocalMem.scores[playerId] || 0} Won
-                    </span>
-                    <span className="text-xs text-[#A1B0A8] font-mono-num">
-                      Deck: {mySeat?.deck.length ?? totalMyCards}
-                    </span>
-                  </div>
-                ) : (
+          {localStatus === 'playing' ? (
+            activeLocalMem ? (
+              <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-bold text-[#F7F2E7]">{mySeat?.name}</div>
                   <div className="font-mono-num text-2xl font-bold text-[#F59E0B]">
-                    {mySeat?.deck.length ?? totalMyCards} Cards
+                    {activeLocalMem.scores[playerId] || 0} Won
                   </div>
-                )}
+                </div>
+                <span
+                  className={`px-4 py-2 rounded-xl font-display font-bold text-xs border ${
+                    (activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === 0) ||
+                    (activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === 0)
+                      ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                      : 'bg-[#162620] text-[#CBD5CF] border-[#243930]'
+                  }`}
+                >
+                  {activeLocalMem.phase === 'reveal'
+                    ? 'Memorize Cards'
+                    : category === 'local'
+                      ? activeLocalMem.phase === 'ask'
+                        ? `${seats[activeLocalMem.askerIndex]?.name}: Tap a Card`
+                        : activeLocalMem.phase === 'guess'
+                          ? `${seats[activeLocalMem.guesserIndex]?.name}: Guess Card`
+                          : 'Revealing Card...'
+                      : activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === 0
+                        ? 'Your Turn: Tap a Card'
+                        : activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === 0
+                          ? 'Your Turn: Guess Card'
+                          : activeLocalMem.phase === 'result'
+                            ? 'Revealing Card...'
+                            : 'Bot Turn...'}
+                </span>
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {localStatus === 'playing' ? (
-                activeLocalMem ? (
-                  <span
-                    className={`px-4 py-2 rounded-xl font-display font-bold text-xs border ${
-                      (activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === 0) ||
-                      (activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === 0)
-                        ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
-                        : 'bg-[#162620] text-[#CBD5CF] border-[#243930]'
-                    }`}
-                  >
-                    {activeLocalMem.phase === 'reveal'
-                      ? 'Memorize Cards'
-                      : category === 'local'
-                        ? activeLocalMem.phase === 'ask'
-                          ? `${seats[activeLocalMem.askerIndex]?.name}: Tap a Card`
-                          : activeLocalMem.phase === 'guess'
-                            ? `${seats[activeLocalMem.guesserIndex]?.name}: Guess Card`
-                            : 'Revealing Card...'
-                        : activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === 0
-                          ? 'Your Turn: Tap a Card'
-                          : activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === 0
-                            ? 'Your Turn: Guess Card'
-                            : activeLocalMem.phase === 'result'
-                              ? 'Revealing Card...'
-                              : 'Bot Turn...'}
-                  </span>
-                ) : localDecider ? (
-                  <span className="px-4 py-2 rounded-xl font-display font-bold text-xs bg-[#F59E0B]/15 text-[#FDE68A] border border-[#F59E0B]/50">
-                    Tera-Mera Decider Active
-                  </span>
-                ) : (
-                  <>
-                    {mySeat && mySeat.deck.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleLocalMixupDeck(0)}
-                        className="min-h-[48px] px-4 py-3 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <Shuffle className="w-4 h-4 text-[#F59E0B]" />
-                        <span>{localMixupFlashId === mySeat.id ? 'Mixed!' : 'Mixup'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={!isPlayer1Turn}
-                      onClick={() => executeLocalPlay(0)}
-                      className={`min-h-[48px] px-7 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${
-                        isPlayer1Turn
-                          ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white shadow-lg active:scale-95'
-                          : 'bg-[#162620] border border-[#243930] text-[#6E8077] cursor-not-allowed'
-                      }`}
-                    >
-                      {isPlayer1Turn ? 'Throw Card' : 'Opponent Turn...'}
-                    </button>
-                  </>
-                )
-              ) : (
-                <>
-                  {totalMyCards > 0 && (
-                    <button
-                      type="button"
-                      onClick={startOfflineMatch}
-                      className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>Play Again</span>
-                    </button>
-                  )}
+            ) : isMinimalClassic && bottomSeat ? (
+              <InteractiveCardGaddi
+                cardCount={bottomSeat.deck.length}
+                playerName={bottomSeat.name}
+                canThrow={canSwipeBottom}
+                isMixing={localMixupFlashId === bottomSeat.id}
+                showMixup={!bottomSeat.isBot && bottomSeat.deck.length > 1}
+                onThrow={() => executeLocalPlay(activeHumanSeatIdx)}
+                onMixup={() => handleLocalMixupDeck(activeHumanSeatIdx)}
+              />
+            ) : null
+          ) : (
+            <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-[#F7F2E7]">{mySeat?.name}</div>
+                <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
+                  {mySeat?.deck.length ?? totalMyCards}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {totalMyCards > 0 && (
                   <button
                     type="button"
-                    onClick={onOpenVillage}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer"
+                    onClick={startOfflineMatch}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
                   >
-                    <Trees className="w-4 h-4" />
-                    <span>Go for Card Search in Village</span>
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Play Again</span>
                   </button>
-                </>
-              )}
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenVillage}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer"
+                >
+                  <Trees className="w-4 h-4" />
+                  <span>Village Search</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       );
     }
@@ -3864,16 +3770,47 @@ export const TashTable: React.FC<TashTableProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
-                          Bot Starting Stack · <span className="font-mono-num text-[#FDE68A]">{friendStartCards}</span>
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
+                            Bot Stack · <span className="font-mono-num text-[#FDE68A]">{friendStartCards}</span>
+                          </label>
+                          <div className="flex items-center gap-1">
+                            {[15, 30].map((val) => (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => setFriendStartCards(val)}
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${
+                                  friendStartCards === val
+                                    ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                                    : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930]'
+                                }`}
+                              >
+                                {val}
+                              </button>
+                            ))}
+                            {totalMyCards >= 5 && (
+                              <button
+                                type="button"
+                                onClick={() => setFriendStartCards(Math.min(300, totalMyCards))}
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${
+                                  friendStartCards === totalMyCards
+                                    ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                                    : 'bg-[#0D1814] text-[#FDE68A] border-[#243930]'
+                                }`}
+                              >
+                                Equal
+                              </button>
+                            )}
+                          </div>
+                        </div>
                         <input
                           type="range"
-                          min={15}
-                          max={60}
+                          min={5}
+                          max={Math.max(60, Math.min(300, totalMyCards))}
                           value={friendStartCards}
                           onChange={(e) => setFriendStartCards(Number(e.target.value))}
-                          className="w-full accent-[#F59E0B] mt-3"
+                          className="w-full accent-[#F59E0B] mt-2"
                         />
                       </div>
                     )}
@@ -3936,16 +3873,31 @@ export const TashTable: React.FC<TashTableProps> = ({
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
-                            Friend Stack · <span className="font-mono-num text-[#FDE68A]">{friendStartCards}</span>
-                          </label>
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
+                              Friend Stack · <span className="font-mono-num text-[#FDE68A]">{friendStartCards}</span>
+                            </label>
+                            {totalMyCards >= 5 && (
+                              <button
+                                type="button"
+                                onClick={() => setFriendStartCards(Math.min(300, totalMyCards))}
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${
+                                  friendStartCards === totalMyCards
+                                    ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                                    : 'bg-[#0D1814] text-[#FDE68A] border-[#243930]'
+                                }`}
+                              >
+                                Equal
+                              </button>
+                            )}
+                          </div>
                           <input
                             type="range"
-                            min={15}
-                            max={60}
+                            min={5}
+                            max={Math.max(60, Math.min(300, totalMyCards))}
                             value={friendStartCards}
                             onChange={(e) => setFriendStartCards(Number(e.target.value))}
-                            className="w-full accent-[#F59E0B] mt-3"
+                            className="w-full accent-[#F59E0B] mt-2"
                           />
                         </div>
                       )}

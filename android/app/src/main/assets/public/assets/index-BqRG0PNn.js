@@ -11549,6 +11549,19 @@ var ArrowRight = createLucideIcon("arrow-right", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ArrowUp = createLucideIcon("arrow-up", [["path", {
+	d: "m5 12 7-7 7 7",
+	key: "hav0vg"
+}], ["path", {
+	d: "M12 19V5",
+	key: "x0mq9r"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var BookOpen = createLucideIcon("book-open", [["path", {
 	d: "M12 7v14",
 	key: "1akyts"
@@ -44764,6 +44777,120 @@ var MatchboxCard = ({ brand, faceDown = false, size = "md", className = "", high
 		})]
 	});
 };
+// src/components/InteractiveCardGaddi.tsx
+var InteractiveCardGaddi = ({ cardCount, playerName, canThrow, isMixing, showMixup, onThrow, onMixup }) => {
+	const [dragOffset, setDragOffset] = (0, import_react.useState)({
+		x: 0,
+		y: 0
+	});
+	const [dragging, setDragging] = (0, import_react.useState)(false);
+	const pointerStartRef = (0, import_react.useRef)(null);
+	const visibleBackLayers = cardCount >= 35 ? 4 : cardCount >= 12 ? 3 : cardCount >= 4 ? 2 : cardCount >= 2 ? 1 : 0;
+	const handlePointerDown = (e) => {
+		if (!canThrow || cardCount <= 0 || isMixing) return;
+		e.currentTarget.setPointerCapture(e.pointerId);
+		pointerStartRef.current = {
+			id: e.pointerId,
+			x: e.clientX,
+			y: e.clientY,
+			time: Date.now()
+		};
+		setDragging(true);
+		setDragOffset({
+			x: 0,
+			y: 0
+		});
+	};
+	const handlePointerMove = (e) => {
+		const start = pointerStartRef.current;
+		if (!start || start.id !== e.pointerId) return;
+		const dx = Math.max(-75, Math.min(75, e.clientX - start.x));
+		const dy = Math.max(-170, Math.min(26, e.clientY - start.y));
+		setDragOffset({
+			x: dx,
+			y: dy
+		});
+	};
+	const finishDrag = (e, cancelled) => {
+		const start = pointerStartRef.current;
+		if (!start || start.id !== e.pointerId) return;
+		pointerStartRef.current = null;
+		try {
+			if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+		} catch {}
+		const dy = e.clientY - start.y;
+		const elapsed = Date.now() - start.time;
+		const shouldThrow = !cancelled && canThrow && cardCount > 0 && (dy <= -34 || dy <= -16 && elapsed <= 240);
+		setDragging(false);
+		setDragOffset({
+			x: 0,
+			y: 0
+		});
+		if (shouldThrow) onThrow();
+	};
+	const liftProgress = Math.min(1, Math.max(0, -dragOffset.y / 65));
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "bg-[#0B1712]/78 border border-[#243930] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "flex items-center gap-4 min-w-0",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "relative w-16 h-24 flex items-center justify-center shrink-0 select-none",
+				children: cardCount <= 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] font-mono-num text-[#FECACA]",
+					children: "0"
+				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [Array.from({ length: visibleBackLayers }).map((_, idx) => {
+					const offsetPx = (visibleBackLayers - idx) * 2;
+					const mixClass = isMixing ? idx % 2 === 0 ? "animate-gaddi-shuffle-left" : "animate-gaddi-shuffle-right" : "";
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						style: { transform: `translate3d(${offsetPx * .5}px, ${offsetPx}px, 0)` },
+						className: `absolute pointer-events-none ${mixClass}`,
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MatchboxCard, {
+							brand: "nandi_red",
+							faceDown: true,
+							size: "sm"
+						})
+					}, idx);
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					onPointerDown: handlePointerDown,
+					onPointerMove: handlePointerMove,
+					onPointerUp: (e) => finishDrag(e, false),
+					onPointerCancel: (e) => finishDrag(e, true),
+					style: {
+						touchAction: "none",
+						transform: dragging ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${1 + liftProgress * .07})` : "translate3d(0, 0, 0)",
+						transition: dragging ? "none" : "transform 180ms cubic-bezier(0.16, 1, 0.3, 1)"
+					},
+					className: `relative z-20 ${isMixing ? "animate-gaddi-shuffle-center" : ""} ${canThrow ? "cursor-grab active:cursor-grabbing" : "cursor-default opacity-80"}`,
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MatchboxCard, {
+						brand: "nandi_red",
+						faceDown: true,
+						size: "sm",
+						className: canThrow ? "ring-2 ring-[#F59E0B] shadow-[0_8px_20px_rgba(245,158,11,0.28)]" : ""
+					}), canThrow && !dragging && !isMixing && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						"aria-hidden": "true",
+						className: "absolute -top-2.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#F59E0B] text-[#0A1310] flex items-center justify-center shadow-md pointer-events-none",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUp, { className: "w-3 h-3 stroke-[2.75]" })
+					})]
+				})] })
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "min-w-0",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "text-sm font-bold text-[#F7F2E7] truncate",
+					children: playerName
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "font-mono-num text-2xl font-extrabold text-[#F59E0B] leading-tight",
+					children: cardCount
+				})]
+			})]
+		}), showMixup && cardCount > 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+			type: "button",
+			onClick: onMixup,
+			disabled: isMixing,
+			className: "min-h-[46px] px-4 py-2.5 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 disabled:opacity-75",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shuffle, { className: `w-4 h-4 text-[#F59E0B] ${isMixing ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isMixing ? "Mixing..." : "Mixup" })]
+		})]
+	});
+};
 // src/utils/sound.ts
 var SoundEngine = class {
 	constructor() {
@@ -44883,6 +45010,31 @@ var SoundEngine = class {
 			osc.stop(t + .17);
 		});
 	}
+	playShuffleRiffle() {
+		const ctx = this.getContext();
+		if (!ctx) return;
+		const now = ctx.currentTime;
+		for (let i = 0; i < 6; i++) {
+			const t = now + i * .065;
+			const bufferSize = Math.floor(ctx.sampleRate * .025);
+			const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+			const data = buffer.getChannelData(0);
+			for (let j = 0; j < bufferSize; j++) data[j] = (Math.random() * 2 - 1) * Math.exp(-j / (bufferSize * .3));
+			const noise = ctx.createBufferSource();
+			noise.buffer = buffer;
+			const filter = ctx.createBiquadFilter();
+			filter.type = "bandpass";
+			filter.frequency.setValueAtTime(950 + i * 90, t);
+			filter.Q.setValueAtTime(1.1, t);
+			const gain = ctx.createGain();
+			gain.gain.setValueAtTime(.22, t);
+			gain.gain.exponentialRampToValueAtTime(.01, t + .025);
+			noise.connect(filter);
+			filter.connect(gain);
+			gain.connect(ctx.destination);
+			noise.start(t);
+		}
+	}
 	playVictoryFanfare() {
 		const ctx = this.getContext();
 		if (!ctx) return;
@@ -44905,6 +45057,37 @@ var SoundEngine = class {
 			osc.start(t);
 			osc.stop(t + .36);
 		});
+	}
+	speakText(text) {
+		if (this.muted || typeof window === "undefined") return;
+		if (typeof window.speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") return;
+		try {
+			const synth = window.speechSynthesis;
+			synth.cancel();
+			const utter = new SpeechSynthesisUtterance(text);
+			const voices = synth.getVoices ? synth.getVoices() : [];
+			const hiVoice = voices.find((v) => v.lang.toLowerCase().startsWith("hi")) || voices.find((v) => v.lang.toLowerCase().startsWith("en-in"));
+			if (hiVoice) {
+				utter.voice = hiVoice;
+				utter.lang = hiVoice.lang;
+			} else utter.lang = "hi-IN";
+			utter.rate = .96;
+			utter.pitch = 1;
+			utter.volume = 1;
+			synth.speak(utter);
+		} catch {}
+	}
+	speakWin(winnerName) {
+		const cleanName = winnerName.trim();
+		if (!cleanName || cleanName.toLowerCase() === "draw") {
+			this.speakText("Match draw ho gaya");
+			return;
+		}
+		this.speakText(`${cleanName} jeet gaya`);
+	}
+	speakMemoryResult(wasCorrect, cardName) {
+		if (wasCorrect) this.speakText(`Sahi jawab, yahan par ${cardName} wala card hi hai`);
+		else this.speakText(`Galat jawab, yahan par ${cardName} wala card hai`);
 	}
 };
 var soundEngine = new SoundEngine();
@@ -44939,6 +45122,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 	const [localDeciderPrivacyOpen, setLocalDeciderPrivacyOpen] = (0, import_react.useState)(false);
 	const [localDealStep, setLocalDealStep] = (0, import_react.useState)(0);
 	const [localMixupFlashId, setLocalMixupFlashId] = (0, import_react.useState)(null);
+	const [deciderMixing, setDeciderMixing] = (0, import_react.useState)(false);
 	const [memoryCountdownSecs, setMemoryCountdownSecs] = (0, import_react.useState)(0);
 	const [localMatchReveal, setLocalMatchReveal] = (0, import_react.useState)(null);
 	const [localBotPause, setLocalBotPause] = (0, import_react.useState)(false);
@@ -44978,6 +45162,8 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 	const onlineSweepTimersRef = (0, import_react.useRef)([]);
 	const onlinePrevPileRef = (0, import_react.useRef)([]);
 	const onlineLastHandledSweepTsRef = (0, import_react.useRef)(0);
+	const lastSpokenWinTsRef = (0, import_react.useRef)(0);
+	const lastSpokenMemoryKeyRef = (0, import_react.useRef)("");
 	const [invitedFriendUids, setInvitedFriendUids] = (0, import_react.useState)(/* @__PURE__ */ new Set());
 	const [friendActionBusy, setFriendActionBusy] = (0, import_react.useState)(null);
 	const [friendIdInput, setFriendIdInput] = (0, import_react.useState)("");
@@ -45299,8 +45485,14 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 					const justThrewLocally = Date.now() - optimisticThrowAtRef.current < 900;
 					if (newEvent.type === "match" || newEvent.type === "win" && newEvent.matchedBrand) {
 						const isWin = newEvent.type === "win";
-						if (isWin) soundEngine.playVictoryFanfare();
-						else if (!(newEvent.winnerId === uid && justThrewLocally)) soundEngine.playMatchSweep();
+						if (isWin) {
+							soundEngine.playVictoryFanfare();
+							if (next.ruleMode === "classic" && next.winnerName && lastSpokenWinTsRef.current !== newEvent.timestamp) {
+								lastSpokenWinTsRef.current = newEvent.timestamp;
+								const winName = next.winnerName;
+								window.setTimeout(() => soundEngine.speakWin(winName), 350);
+							}
+						} else if (!(newEvent.winnerId === uid && justThrewLocally)) soundEngine.playMatchSweep();
 						if (newEvent.winnerId === uid && (newEvent.lootedCount || 0) > onlineBiggestLootRef.current) onlineBiggestLootRef.current = newEvent.lootedCount || 0;
 						const alreadyStartedOptimistically = justThrewLocally && newEvent.actorId === uid && next.ruleMode === "classic" && Date.now() - onlineLastHandledSweepTsRef.current < 1100;
 						if (next.ruleMode === "classic" && newEvent.matchedBrand && !alreadyStartedOptimistically && !next.deciderState) {
@@ -45342,14 +45534,29 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 							const topEntry = next.centerPile[next.centerPile.length - 1];
 							if (!justThrewLocally || topEntry.playedById !== uid) triggerOnlineFly(topEntry.uid, topEntry.playedById === uid ? "bottom" : "top");
 						}
-					} else if (newEvent.type === "win") soundEngine.playVictoryFanfare();
-					else if (newEvent.type === "info") {
+					} else if (newEvent.type === "win") {
+						soundEngine.playVictoryFanfare();
+						if (next.ruleMode === "classic" && next.winnerName && lastSpokenWinTsRef.current !== newEvent.timestamp) {
+							lastSpokenWinTsRef.current = newEvent.timestamp;
+							const winName = next.winnerName;
+							window.setTimeout(() => soundEngine.speakWin(winName), 350);
+						}
+					} else if (newEvent.type === "info") {
 						setOnlineMatchReveal(null);
 						setOnlineSweep(null);
 					}
 				} else if (next.ruleMode === "classic" && next.centerPile.length > prevPile.length && next.centerPile.length > 0) {
 					const topEntry = next.centerPile[next.centerPile.length - 1];
 					if (topEntry.playedById !== uid) triggerOnlineFly(topEntry.uid, "top");
+				}
+				if (next.ruleMode === "memory" && next.memoryState?.phase === "result" && next.memoryState.selectedCardIdx !== null && next.memoryState.lastWasCorrect !== null) {
+					const cardObj = next.memoryState.board[next.memoryState.selectedCardIdx];
+					const memKey = `${next.memoryState.selectedCardIdx}_${next.lastEvent?.timestamp || ""}_${next.memoryState.lastWasCorrect}`;
+					if (cardObj && lastSpokenMemoryKeyRef.current !== memKey) {
+						lastSpokenMemoryKeyRef.current = memKey;
+						const actualName = BRAND_MAP[cardObj.brand]?.name || cardObj.brand;
+						soundEngine.speakMemoryResult(next.memoryState.lastWasCorrect, actualName);
+					}
 				}
 				if (next.status === "lobby") {
 					setOnlineMatchReveal(null);
@@ -45565,7 +45772,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 			deck: myDeck
 		}];
 		if (category === "bots") for (let i = 0; i < botCount; i++) {
-			const botDeck = shuffleArray(inventoryToShuffledDeck(createCustomCountInventory(Math.max(15, Math.min(60, friendStartCards)))));
+			const botDeck = shuffleArray(inventoryToShuffledDeck(createCustomCountInventory(Math.max(5, Math.min(300, friendStartCards)))));
 			initialSeats.push({
 				id: `bot_${i}`,
 				name: BOT_NAMES[i],
@@ -45574,7 +45781,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 			});
 		}
 		else for (let i = 0; i < localPlayerCount - 1; i++) {
-			const fDeck = shuffleArray(inventoryToShuffledDeck(createCustomCountInventory(friendStartCards)));
+			const fDeck = shuffleArray(inventoryToShuffledDeck(createCustomCountInventory(Math.max(5, Math.min(300, friendStartCards)))));
 			initialSeats.push({
 				id: `local_${i + 2}`,
 				name: friendNames[i]?.trim() || `Player ${i + 2}`,
@@ -45611,16 +45818,12 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 			...s,
 			deck: shuffleArray(s.deck)
 		} : s);
-		soundEngine.playCardSlap();
+		soundEngine.playShuffleRiffle();
 		setSeats(nextSeats);
 		setLocalMixupFlashId(seat.id);
 		window.setTimeout(() => {
 			setLocalMixupFlashId((prev) => prev === seat.id ? null : prev);
-		}, 900);
-		setBanner({
-			type: "info",
-			text: `${seat.name} mixed up their ${seat.deck.length} cards!`
-		});
+		}, 620);
 	}, [
 		localStatus,
 		ruleMode,
@@ -45629,93 +45832,85 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 		seats
 	]);
 	const handleLocalDeciderPick = (0, import_react.useCallback)((targetUid) => {
-		setLocalDecider((prev) => {
-			if (!prev || prev.phase !== "choose_card") return prev;
-			const picked = prev.stack.find((c) => c.uid === targetUid);
-			if (!picked) return prev;
-			const dupCount = prev.stack.filter((c) => c.brand === picked.brand).length;
-			soundEngine.playCardSlap();
-			setLocalDeciderPrivacyOpen(false);
-			setBanner({
-				type: "info",
-				text: `${prev.chooserName} picked ${BRAND_MAP[picked.brand]?.name}${dupCount > 1 ? " (marked ★)" : ""}. ${prev.holderName} hides it now!`
-			});
-			return {
-				...prev,
-				phase: "arrange",
-				stack: prev.stack.map((c) => ({
-					...c,
-					isTarget: c.uid === targetUid
-				})),
-				targetUid: picked.uid,
-				targetBrand: picked.brand,
-				hasDuplicateBrand: dupCount > 1
-			};
+		if (!localDecider || localDecider.phase !== "choose_card") return;
+		const picked = localDecider.stack.find((c) => c.uid === targetUid);
+		if (!picked) return;
+		const dupCount = localDecider.stack.filter((c) => c.brand === picked.brand).length;
+		soundEngine.playCardSlap();
+		setLocalDeciderPrivacyOpen(false);
+		setBanner({
+			type: "info",
+			text: `${localDecider.chooserName} picked ${BRAND_MAP[picked.brand]?.name}${dupCount > 1 ? " (marked ★)" : ""}. ${localDecider.holderName} hides it now!`
 		});
-	}, []);
+		setLocalDecider({
+			...localDecider,
+			phase: "arrange",
+			stack: localDecider.stack.map((c) => ({
+				...c,
+				isTarget: c.uid === targetUid
+			})),
+			targetUid: picked.uid,
+			targetBrand: picked.brand,
+			hasDuplicateBrand: dupCount > 1
+		});
+	}, [localDecider]);
 	const handleLocalDeciderShuffle = (0, import_react.useCallback)(() => {
-		soundEngine.playCardSlap();
-		setLocalDecider((prev) => {
-			if (!prev || prev.phase !== "arrange") return prev;
-			return {
-				...prev,
-				stack: shuffleArray(prev.stack)
-			};
+		if (!localDecider || localDecider.phase !== "arrange") return;
+		soundEngine.playShuffleRiffle();
+		setDeciderMixing(true);
+		window.setTimeout(() => setDeciderMixing(false), 600);
+		setLocalDecider({
+			...localDecider,
+			stack: shuffleArray(localDecider.stack)
 		});
-	}, []);
+	}, [localDecider]);
 	const handleLocalDeciderMove = (0, import_react.useCallback)((insertIndex) => {
-		setLocalDecider((prev) => {
-			if (!prev || prev.phase !== "arrange" || !prev.targetUid) return prev;
-			const curIdx = prev.stack.findIndex((c) => c.uid === prev.targetUid || c.isTarget);
-			if (curIdx < 0) return prev;
-			const clamped = Math.max(0, Math.min(prev.stack.length - 1, Math.floor(insertIndex)));
-			if (curIdx === clamped) return prev;
-			const nextStack = [...prev.stack];
-			const [moved] = nextStack.splice(curIdx, 1);
-			nextStack.splice(clamped, 0, moved);
-			return {
-				...prev,
-				stack: nextStack
-			};
+		if (!localDecider || localDecider.phase !== "arrange" || !localDecider.targetUid) return;
+		const curIdx = localDecider.stack.findIndex((c) => c.uid === localDecider.targetUid || c.isTarget);
+		if (curIdx < 0) return;
+		const clamped = Math.max(0, Math.min(localDecider.stack.length - 1, Math.floor(insertIndex)));
+		if (curIdx === clamped) return;
+		const nextStack = [...localDecider.stack];
+		const [moved] = nextStack.splice(curIdx, 1);
+		nextStack.splice(clamped, 0, moved);
+		setLocalDecider({
+			...localDecider,
+			stack: nextStack
 		});
-	}, []);
+	}, [localDecider]);
 	const handleLocalDeciderConfirmHide = (0, import_react.useCallback)(() => {
+		if (!localDecider || localDecider.phase !== "arrange" || !localDecider.targetUid) return;
 		soundEngine.playCardSlap();
-		setLocalDecider((prev) => {
-			if (!prev || prev.phase !== "arrange" || !prev.targetUid) return prev;
-			setBanner({
-				type: "info",
-				text: `Hidden! ${prev.chooserName}, choose Tera or Mera side to start dealing!`
-			});
-			return {
-				...prev,
-				phase: "choose_starter"
-			};
+		setBanner({
+			type: "info",
+			text: `Hidden! ${localDecider.chooserName}, choose Tera or Mera side to start dealing!`
 		});
-	}, []);
+		setLocalDecider({
+			...localDecider,
+			phase: "choose_starter"
+		});
+	}, [localDecider]);
 	const handleLocalDeciderChooseStarter = (0, import_react.useCallback)((starterSide) => {
+		if (!localDecider || localDecider.phase !== "choose_starter") return;
+		const targetIdx = localDecider.stack.findIndex((c) => c.uid === localDecider.targetUid || c.isTarget);
+		if (targetIdx < 0) return;
 		soundEngine.playCardSlap();
 		setLocalDealStep(0);
-		setLocalDecider((prev) => {
-			if (!prev || prev.phase !== "choose_starter") return prev;
-			const targetIdx = prev.stack.findIndex((c) => c.uid === prev.targetUid || c.isTarget);
-			if (targetIdx < 0) return prev;
-			const winningSide = targetIdx % 2 === 0 ? starterSide : starterSide === "chooser" ? "holder" : "chooser";
-			const winnerId = winningSide === "holder" ? prev.holderId : prev.chooserId;
-			const winnerName = winningSide === "holder" ? prev.holderName : prev.chooserName;
-			setBanner({
-				type: "info",
-				text: `${prev.chooserName} called ${starterSide === "chooser" ? `${prev.chooserName} (Mera)` : `${prev.holderName} (Tera)`} first — Dealing Tera-Mera!`
-			});
-			return {
-				...prev,
-				phase: "dealing",
-				starterSide,
-				winnerId,
-				winnerName
-			};
+		const winningSide = targetIdx % 2 === 0 ? starterSide : starterSide === "chooser" ? "holder" : "chooser";
+		const winnerId = winningSide === "holder" ? localDecider.holderId : localDecider.chooserId;
+		const winnerName = winningSide === "holder" ? localDecider.holderName : localDecider.chooserName;
+		setBanner({
+			type: "info",
+			text: `${localDecider.chooserName} called ${starterSide === "chooser" ? `${localDecider.chooserName} (Mera)` : `${localDecider.holderName} (Tera)`} first — Dealing Tera-Mera!`
 		});
-	}, []);
+		setLocalDecider({
+			...localDecider,
+			phase: "dealing",
+			starterSide,
+			winnerId,
+			winnerName
+		});
+	}, [localDecider]);
 	const handleLocalDeciderComplete = (0, import_react.useCallback)(() => {
 		if (!localDecider || localDecider.phase !== "dealing" || !localDecider.starterSide) return;
 		const targetIdx = localDecider.stack.findIndex((c) => c.uid === localDecider.targetUid || c.isTarget);
@@ -45729,6 +45924,8 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 		if (!winSeat) return;
 		if (winUid === playerId) biggestLootThisMatchRef.current = Math.max(biggestLootThisMatchRef.current, localDecider.stack.length);
 		soundEngine.playVictoryFanfare();
+		const wName = winSeat.name;
+		window.setTimeout(() => soundEngine.speakWin(wName), 350);
 		setSeats(nextSeats);
 		const mySeat = nextSeats.find((s) => s.id === playerId);
 		if (mySeat) onSyncRef.current(deckToInventory(mySeat.deck));
@@ -45796,6 +45993,8 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 			} : null);
 			if (wonGame) {
 				soundEngine.playVictoryFanfare();
+				const winName = alive[0].name;
+				window.setTimeout(() => soundEngine.speakWin(winName), 350);
 				setLocalWinner({
 					id: alive[0].id,
 					name: alive[0].name
@@ -45803,7 +46002,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 				setLocalStatus("finished");
 				setBanner({
 					type: "win",
-					text: `${alive[0].name} matched ${BRAND_MAP[thrown].name} (+${lootCount}) and won with ${alive[0].deck.length} cards!`
+					text: `${alive[0].name} won with ${alive[0].deck.length} cards!`
 				});
 			} else {
 				setBanner({
@@ -45972,12 +46171,13 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 			claimedById: roundWinner.id
 		} : c);
 		const remaining = nextBoard.filter((c) => c.claimedById === null).length;
-		if (wasCorrect) soundEngine.playMatchSweep();
-		else soundEngine.playCardSlap();
-		setSeats(nextSeats);
-		onSyncRef.current(deckToInventory(nextSeats[0].deck));
 		const actualName = BRAND_MAP[targetCard.brand].name;
 		const guessName = BRAND_MAP[guessedBrand].name;
+		if (wasCorrect) soundEngine.playMatchSweep();
+		else soundEngine.playCardSlap();
+		soundEngine.speakMemoryResult(wasCorrect, actualName);
+		setSeats(nextSeats);
+		onSyncRef.current(deckToInventory(nextSeats[0].deck));
 		setLocalMemory({
 			...localMemory,
 			phase: "result",
@@ -45998,7 +46198,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 					leaders = [s];
 				} else if (sc === best) leaders.push(s);
 			}
-			soundEngine.playVictoryFanfare();
+			window.setTimeout(() => soundEngine.playVictoryFanfare(), 900);
 			if (leaders.length === 1) {
 				setLocalWinner({
 					id: leaders[0].id,
@@ -46734,7 +46934,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 						children: ds.stack.map((card, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							onClick: () => onMoveTarget(idx),
-							className: `relative rounded-md p-0.5 flex flex-col items-center gap-0.5 border transition-colors cursor-pointer ${card.isTarget ? "bg-[#F59E0B]/20 border-[#F59E0B] ring-1 ring-[#F59E0B]" : "bg-[#111E19] border-[#243930] hover:border-[#F59E0B]/60"}`,
+							className: `relative rounded-md p-0.5 flex flex-col items-center gap-0.5 border transition-colors cursor-pointer ${deciderMixing ? idx % 2 === 0 ? "animate-gaddi-shuffle-left" : "animate-gaddi-shuffle-right" : ""} ${card.isTarget ? "bg-[#F59E0B]/20 border-[#F59E0B] ring-1 ring-[#F59E0B]" : "bg-[#111E19] border-[#243930] hover:border-[#F59E0B]/60"}`,
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MatchboxCard, {
 									brand: card.brand,
@@ -46911,7 +47111,6 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 	};
 	const isOnlinePlaying = category === "online" && onlineRoom !== null;
 	const activePile = isOnlinePlaying ? onlineRoom.centerPile : centerPile;
-	const activeTopCard = activePile.length > 0 ? activePile[activePile.length - 1] : null;
 	(0, import_react.useEffect)(() => {
 		const onKeyDown = (e) => {
 			const target = e.target;
@@ -46923,9 +47122,9 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 						handleOnlinePlayMove();
 					}
 				} else if (!isOnlinePlaying && localStatus === "playing" && ruleMode === "classic" && !localDecider) {
-					if (turnIndex === 0) {
+					if (seats[turnIndex] && !seats[turnIndex].isBot) {
 						e.preventDefault();
-						executeLocalPlay(0);
+						executeLocalPlay(turnIndex);
 					}
 				}
 			}
@@ -46954,7 +47153,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 			return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "space-y-4",
 				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					room.status !== "playing" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "club-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "flex items-center gap-3 text-sm",
@@ -47212,49 +47411,54 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 					room.status !== "lobby" && (() => {
 						const onlineMem = room.ruleMode === "memory" ? room.memoryState : null;
 						const mySeatIdx = room.players.findIndex((p) => p.id === playerId);
+						const isMinimalClassic = !onlineMem && !onlineDecider && room.status === "playing";
 						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 text-[#F7F2E7]",
+							className: "felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 text-[#F7F2E7]",
 							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "grid grid-cols-1 sm:grid-cols-3 gap-3",
-									children: opponents.map((opp) => {
-										const oppIdx = room.players.findIndex((p) => p.id === opp.id);
-										const isTurn = onlineMem ? room.status === "playing" && (onlineMem.phase === "ask" && onlineMem.askerIndex === oppIdx || onlineMem.phase === "guess" && onlineMem.guesserIndex === oppIdx) : room.status === "playing" && room.players[room.currentTurnIndex]?.id === opp.id;
-										const oppSubtitle = onlineMem ? onlineMem.phase === "reveal" ? "Studying cards..." : onlineMem.askerIndex === oppIdx ? onlineMem.phase === "ask" ? "Picking card to ask..." : "Asking" : onlineMem.guesserIndex === oppIdx ? onlineMem.phase === "guess" ? "Guessing card..." : "Guesser" : "Waiting" : isTurn ? "Playing turn..." : opp.cardCount === 0 ? "Out of cards" : "Waiting";
-										const oppValue = onlineMem ? onlineMem.scores[opp.id] || 0 : opp.cardCount;
-										const oppLabel = onlineMem ? "Won" : "Cards";
-										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: `rounded-xl px-4 py-3 border transition-colors space-y-2 ${isTurn ? "bg-[#0B1712]/85 border-[#F59E0B]" : "bg-[#0B1712]/55 border-[#243930]"}`,
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-center justify-between",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "text-sm font-semibold text-[#F7F2E7] flex items-center gap-2",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: opp.name }), !opp.connected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "text-[10px] text-[#A1B0A8]",
-														children: "(Offline)"
-													})]
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-													className: "text-xs text-[#CBD5CF] mt-0.5",
-													children: oppSubtitle
-												})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "text-right",
-													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-														className: "font-mono-num text-xl font-bold text-[#F59E0B]",
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											const codeToLeave = room.code;
+											setOnlineRoom(null);
+											setActiveRoomCode(null);
+											setOnlineMatchReveal(null);
+											try {
+												sessionStorage.removeItem("matchbox_active_room");
+											} catch {}
+											if (uid) leaveOnlineRoom(codeToLeave, uid).catch(() => void 0);
+										},
+										"aria-label": "Leave Room",
+										className: "w-10 h-10 shrink-0 rounded-xl bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] flex items-center justify-center text-[#F7F2E7] cursor-pointer transition-colors",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeft, { className: "w-4 h-4" })
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: `flex-1 grid gap-2 ${opponents.length <= 1 ? "grid-cols-1" : opponents.length === 2 ? "grid-cols-2" : "grid-cols-3"}`,
+										children: opponents.map((opp) => {
+											const oppIdx = room.players.findIndex((p) => p.id === opp.id);
+											const isTurn = onlineMem ? room.status === "playing" && (onlineMem.phase === "ask" && onlineMem.askerIndex === oppIdx || onlineMem.phase === "guess" && onlineMem.guesserIndex === oppIdx) : room.status === "playing" && room.players[room.currentTurnIndex]?.id === opp.id;
+											const oppValue = onlineMem ? onlineMem.scores[opp.id] || 0 : opp.cardCount;
+											return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: `rounded-xl px-4 py-2.5 border transition-colors ${isTurn ? "bg-[#0B1712]/85 border-[#F59E0B]" : "bg-[#0B1712]/60 border-[#243930]"}`,
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-center justify-between gap-2",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-sm font-bold text-[#F7F2E7] truncate",
+														children: opp.name
+													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "font-mono-num text-xl font-extrabold text-[#F59E0B]",
 														children: oppValue
-													}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-														className: "text-[10px] text-[#A1B0A8] uppercase",
-														children: oppLabel
 													})]
+												}), room.status === "finished" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+													className: "pt-1.5 mt-1.5 border-t border-[#243930]",
+													children: renderFriendButton(opp.id, opp.name, true)
 												})]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-												className: "pt-1 border-t border-[#243930]",
-												children: renderFriendButton(opp.id, opp.name, true)
-											})]
-										}, opp.id);
-									})
+											}, opp.id);
+										})
+									})]
 								}),
-								room.lastEvent && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: `text-center py-2 px-4 rounded-xl text-sm font-semibold border ${room.lastEvent.type === "match" || room.lastEvent.type === "win" ? "bg-[#F59E0B]/15 border-[#F59E0B]/55 text-[#FDE68A]" : room.lastEvent.type === "penalty" ? "bg-[#2C1215]/90 border-[#7F1D1D] text-[#FECACA]" : "bg-[#0B1712]/65 border-[#243930] text-[#F7F2E7]"}`,
+								onlineMem && room.lastEvent && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: `text-center py-2 px-4 rounded-xl text-sm font-semibold border ${room.lastEvent.type === "match" || room.lastEvent.type === "win" ? "bg-[#F59E0B]/15 border-[#F59E0B]/55 text-[#FDE68A]" : "bg-[#0B1712]/65 border-[#243930] text-[#F7F2E7]"}`,
 									children: room.lastEvent.message
 								}),
 								onlineMem ? renderMemoryBoard({
@@ -47275,7 +47479,12 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 									isPassAndPlay: false,
 									dealStep: onlineDealStep,
 									onPickCard: (cardUid) => uid && void pickOnlineDeciderCard(room.code, uid, cardUid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Pick failed.")),
-									onShuffleStack: () => uid && void shuffleOnlineDeciderStack(room.code, uid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Mixup failed.")),
+									onShuffleStack: () => {
+										soundEngine.playShuffleRiffle();
+										setDeciderMixing(true);
+										window.setTimeout(() => setDeciderMixing(false), 600);
+										if (uid) shuffleOnlineDeciderStack(room.code, uid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Mixup failed."));
+									},
 									onMoveTarget: (insertIndex) => uid && void moveOnlineDeciderTarget(room.code, uid, insertIndex).catch((err) => setOnlineError(err instanceof Error ? err.message : "Move failed.")),
 									onConfirmHide: () => uid && void confirmOnlineDeciderHide(room.code, uid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Confirm failed.")),
 									onChooseStarter: (side) => {
@@ -47284,7 +47493,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 									},
 									onCompleteResolve: () => uid && void resolveOnlineDecider(room.code, uid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Resolve failed."))
 								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "flex flex-col items-center justify-center py-4 relative min-h-[220px]",
+									className: "flex flex-col items-center justify-center py-6 relative min-h-[210px]",
 									children: onlineSweep ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 										className: `relative w-32 h-40 flex items-center justify-center ${onlineSweep.phase === "sweep" ? onlineSweep.sweepTo === "bottom" ? "animate-pile-sweep-bottom" : "animate-pile-sweep-top" : ""}`,
 										children: onlineSweep.cards.slice(-3).map((entry, idx, arr) => {
@@ -47303,24 +47512,19 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash",
 										children: [
-											"MATCH! ",
 											onlineSweep.winnerName,
 											" +",
-											onlineSweep.lootCount,
-											" Cards"
+											onlineSweep.lootCount
 										]
-									})] }) : showOnlineReveal ? renderMatchRevealShowcase(onlineMatchReveal) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									})] }) : showOnlineReveal ? renderMatchRevealShowcase(onlineMatchReveal) : room.status === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "bg-[#0B1712]/88 border border-[#F59E0B] rounded-2xl px-6 py-4 text-center space-y-1 animate-match-flash",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+											className: "text-xl font-display font-extrabold text-[#FDE68A]",
+											children: room.winnerName === "Draw" ? "Match Draw!" : `${room.winnerName} Jit Gyaa!`
+										})
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 										className: "relative w-32 h-40 flex items-center justify-center",
-										children: activePile.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/45 bg-[#0A1A13]/65 flex flex-col items-center justify-center text-center p-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-xs text-[#FDE68A] font-medium",
-												children: "Empty Pile"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-[11px] text-[#CBD5CF] mt-1",
-												children: "Throw First Card"
-											})]
-										}) : activePile.slice(-3).map((entry, idx, arr) => {
+										children: activePile.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" }) : activePile.slice(-3).map((entry, idx, arr) => {
 											const fromTop = arr.length - 1 - idx;
 											const stackPosClass = fromTop === 2 ? "-translate-y-1.5 z-10" : fromTop === 1 ? "-translate-y-0.5 z-20" : "translate-y-0 z-30";
 											const flyClass = idx === arr.length - 1 && onlineFlyingCard?.uid === entry.uid ? onlineFlyingCard.side === "bottom" ? "animate-card-throw-bottom" : "animate-card-throw-top" : "";
@@ -47332,82 +47536,45 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 												})
 											}, entry.uid);
 										})
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "mt-4 inline-flex items-center gap-3 text-xs text-[#F7F2E7] font-mono-num bg-[#0B1712]/75 border border-[#243930] px-3.5 py-1.5 rounded-xl",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-											"Table Pile: ",
-											activePile.length,
-											" Cards"
-										] }), activeTopCard && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											"aria-hidden": "true",
-											className: "text-[#4B6B5C]",
-											children: "·"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-											"Top: ",
-											BRAND_MAP[activeTopCard.brand]?.name || activeTopCard.brand,
-											" (",
-											activeTopCard.playedByName,
-											")"
-										] })] })]
-									})] })
+									})
 								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								room.status === "playing" ? onlineMem ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-4",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "relative",
-											children: mySeat && mySeat.cardCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MatchboxCard, {
-												brand: "nandi_red",
-												faceDown: true,
-												size: "sm",
-												onClick: !onlineMem && isMyTurn && uid ? handleOnlinePlayMove : void 0,
-												className: !onlineMem && isMyTurn ? "ring-2 ring-[#F59E0B] hover:-translate-y-1 transition-transform" : "opacity-75"
-											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-												className: "w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] text-[#FECACA] text-center px-1",
-												children: "0 Cards"
-											})
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "text-sm font-bold text-[#F7F2E7]",
-											children: [playerName, " (You)"]
-										}), onlineMem ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-baseline gap-2.5",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												className: "font-mono-num text-2xl font-bold text-[#F59E0B]",
-												children: [onlineMem.scores[playerId] || 0, " Won"]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												className: "text-xs text-[#A1B0A8] font-mono-num",
-												children: ["Reserve: ", mySeat?.cardCount ?? totalMyCards]
-											})]
-										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "font-mono-num text-2xl font-bold text-[#F59E0B]",
-											children: [mySeat?.cardCount ?? totalMyCards, " Cards"]
-										})] })]
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-sm font-bold text-[#F7F2E7]",
+										children: playerName
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "font-mono-num text-2xl font-bold text-[#F59E0B]",
+										children: [onlineMem.scores[playerId] || 0, " Won"]
+									})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: `px-4 py-2 rounded-xl font-display font-bold text-xs border ${onlineMem.phase === "ask" && onlineMem.askerIndex === mySeatIdx || onlineMem.phase === "guess" && onlineMem.guesserIndex === mySeatIdx ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#162620] text-[#CBD5CF] border-[#243930]"}`,
+										children: onlineMem.phase === "reveal" ? "Memorize Cards" : onlineMem.phase === "ask" && onlineMem.askerIndex === mySeatIdx ? "Your Turn: Tap Card to Ask" : onlineMem.phase === "guess" && onlineMem.guesserIndex === mySeatIdx ? "Your Turn: Guess Card" : onlineMem.phase === "result" ? "Revealing Card..." : "Opponent Turn..."
+									})]
+								}) : isMinimalClassic ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(InteractiveCardGaddi, {
+									cardCount: mySeat?.cardCount ?? totalMyCards,
+									playerName,
+									canThrow: Boolean(isMyTurn && uid),
+									isMixing: onlineMixupFlash,
+									showMixup: Boolean(mySeat && mySeat.cardCount > 1 && uid),
+									onThrow: handleOnlinePlayMove,
+									onMixup: () => {
+										if (!uid) return;
+										soundEngine.playShuffleRiffle();
+										setOnlineMixupFlash(true);
+										window.setTimeout(() => setOnlineMixupFlash(false), 620);
+										mixupOnlineDeck(room.code, uid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Mixup failed."));
+									}
+								}) : null : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-sm font-bold text-[#F7F2E7]",
+										children: playerName
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "font-mono-num text-xl font-bold text-[#F59E0B]",
+										children: mySeat?.cardCount ?? totalMyCards
+									})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "flex flex-wrap items-center gap-2.5",
-										children: room.status === "playing" ? onlineMem ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: `px-4 py-2 rounded-xl font-display font-bold text-xs border ${onlineMem.phase === "ask" && onlineMem.askerIndex === mySeatIdx || onlineMem.phase === "guess" && onlineMem.guesserIndex === mySeatIdx ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#162620] text-[#CBD5CF] border-[#243930]"}`,
-											children: onlineMem.phase === "reveal" ? "Memorize Cards" : onlineMem.phase === "ask" && onlineMem.askerIndex === mySeatIdx ? "Your Turn: Tap Card to Ask" : onlineMem.phase === "guess" && onlineMem.guesserIndex === mySeatIdx ? "Your Turn: Guess Card" : onlineMem.phase === "result" ? "Revealing Card..." : "Opponent Turn..."
-										}) : onlineDecider ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "px-4 py-2 rounded-xl font-display font-bold text-xs bg-[#F59E0B]/15 text-[#FDE68A] border border-[#F59E0B]/50",
-											children: "Tera-Mera Decider Active"
-										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [mySeat && mySeat.cardCount > 1 && uid && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-											type: "button",
-											onClick: () => {
-												soundEngine.playCardSlap();
-												setOnlineMixupFlash(true);
-												window.setTimeout(() => setOnlineMixupFlash(false), 850);
-												mixupOnlineDeck(room.code, uid).catch((err) => setOnlineError(err instanceof Error ? err.message : "Mixup failed."));
-											},
-											className: "min-h-[48px] px-4 py-3 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shuffle, { className: "w-4 h-4 text-[#F59E0B]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: onlineMixupFlash ? "Mixed!" : "Mixup" })]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											disabled: !isMyTurn || !uid,
-											onClick: handleOnlinePlayMove,
-											className: `min-h-[48px] px-7 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${isMyTurn ? "bg-[#E03E24] hover:bg-[#C8321A] text-white shadow-lg active:scale-95" : "bg-[#162620] border border-[#243930] text-[#6E8077] cursor-not-allowed"}`,
-											children: isMyTurn ? "Throw Card" : "Opponent Turn..."
-										})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [room.hostId === playerId && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										children: [room.hostId === playerId && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 											type: "button",
 											disabled: onlineBusy || !uid,
 											onClick: () => uid && void handleOnlineAction(() => startOnlineMatch(room.code, uid)),
@@ -47417,8 +47584,8 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 											type: "button",
 											onClick: onOpenVillage,
 											className: "min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trees, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Go for Card Search in Village" })]
-										})] })
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trees, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Village Search" })]
+										})]
 									})]
 								})
 							]
@@ -47429,30 +47596,19 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 		}
 		if (localStatus !== "setup") {
 			const mySeat = seats[0];
-			const otherSeats = seats.slice(1);
-			const isPlayer1Turn = localStatus === "playing" && ruleMode === "classic" && !localDecider && turnIndex === 0 && !localBotPause;
+			const activeHumanSeatIdx = category === "local" && localStatus === "playing" && !seats[turnIndex]?.isBot ? turnIndex : 0;
+			const bottomSeat = seats[activeHumanSeatIdx] || mySeat;
+			const otherSeats = category === "local" && ruleMode === "classic" && localStatus === "playing" ? seats.filter((_, idx) => idx !== activeHumanSeatIdx) : seats.slice(1);
+			const canSwipeBottom = localStatus === "playing" && ruleMode === "classic" && !localDecider && !localBotPause && turnIndex === activeHumanSeatIdx && Boolean(bottomSeat && bottomSeat.deck.length > 0);
 			const showLocalReveal = localMatchReveal && centerPile.length === 0 && !localSweep && !localDecider;
 			const activeLocalMem = ruleMode === "memory" ? localMemory : null;
+			const isMinimalClassic = !activeLocalMem && !localDecider && localStatus === "playing";
 			return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 text-[#F7F2E7]",
+				className: "felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4 text-[#F7F2E7]",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-between gap-3",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "text-xs text-[#CBD5CF] flex items-center gap-2 bg-[#0B1712]/75 border border-[#243930] px-3 py-1.5 rounded-lg",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-semibold text-[#FDE68A]",
-									children: category === "bots" ? "VS Computer" : "Local Pass & Play"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									"aria-hidden": "true",
-									className: "text-[#4B6B5C]",
-									children: "·"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: ruleMode === "memory" ? `Memory Guess (${activeLocalMem?.cardsPerPlayer ?? memoryCardsPerPlayer} each)` : "Classic Match-to-Win" })
-							]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						className: "flex items-center gap-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							onClick: () => {
 								clearLocalAnimTimers();
@@ -47466,53 +47622,37 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 								setLocalDealStep(0);
 								setLocalStatus("setup");
 							},
-							className: "min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] text-xs font-semibold text-[#F7F2E7] cursor-pointer transition-colors",
-							children: "Change Mode"
-						})]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: `grid gap-3 ${otherSeats.length === 1 ? "grid-cols-1 max-w-md mx-auto w-full" : otherSeats.length === 2 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-3"}`,
-						children: otherSeats.map((seat) => {
-							const seatIdx = seats.findIndex((s) => s.id === seat.id);
-							const isSeatTurn = activeLocalMem ? localStatus === "playing" && (activeLocalMem.phase === "ask" && activeLocalMem.askerIndex === seatIdx || activeLocalMem.phase === "guess" && activeLocalMem.guesserIndex === seatIdx) : localStatus === "playing" && turnIndex === seatIdx;
-							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: `rounded-xl px-4 py-3 border transition-colors flex items-center justify-between gap-3 ${isSeatTurn ? "bg-[#0B1712]/85 border-[#F59E0B]" : "bg-[#0B1712]/55 border-[#243930]"}`,
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "text-sm font-bold text-[#F7F2E7]",
-									children: seat.name
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "text-xs text-[#CBD5CF] font-mono-num mt-0.5",
-									children: activeLocalMem ? `${activeLocalMem.scores[seat.id] || 0} Won` : `${seat.deck.length} Cards`
-								})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										!activeLocalMem && !seat.isBot && !localDecider && localStatus === "playing" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [seat.deck.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							"aria-label": "Leave Match",
+							className: "w-10 h-10 shrink-0 rounded-xl bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] flex items-center justify-center text-[#F7F2E7] cursor-pointer transition-colors",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeft, { className: "w-4 h-4" })
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: `flex-1 grid gap-2 ${otherSeats.length <= 1 ? "grid-cols-1" : otherSeats.length === 2 ? "grid-cols-2" : "grid-cols-3"}`,
+							children: otherSeats.map((seat) => {
+								const seatIdx = seats.findIndex((s) => s.id === seat.id);
+								const isSeatTurn = activeLocalMem ? localStatus === "playing" && (activeLocalMem.phase === "ask" && activeLocalMem.askerIndex === seatIdx || activeLocalMem.phase === "guess" && activeLocalMem.guesserIndex === seatIdx) : localStatus === "playing" && turnIndex === seatIdx;
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: `rounded-xl px-3.5 py-2 border transition-colors flex items-center justify-between gap-2 ${isSeatTurn ? "bg-[#0B1712]/85 border-[#F59E0B]" : "bg-[#0B1712]/60 border-[#243930]"}`,
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-sm font-bold text-[#F7F2E7] truncate",
+										children: seat.name
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2 shrink-0",
+										children: [!activeLocalMem && !seat.isBot && !localDecider && localStatus === "playing" && seat.deck.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 											type: "button",
 											onClick: () => handleLocalMixupDeck(seatIdx),
-											className: "min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-xs font-semibold text-[#FDE68A] flex items-center gap-1 cursor-pointer transition-colors",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shuffle, { className: "w-3.5 h-3.5 text-[#F59E0B]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: localMixupFlashId === seat.id ? "Mixed!" : "Mixup" })]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											disabled: !isSeatTurn,
-											onClick: () => executeLocalPlay(seatIdx),
-											className: `min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${isSeatTurn ? "bg-[#E03E24] hover:bg-[#C8321A] text-white" : "bg-[#162620] text-[#6E8077] cursor-not-allowed"}`,
-											children: "Throw"
-										})] }),
-										activeLocalMem && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "text-xs font-medium text-[#FDE68A]",
-											children: activeLocalMem.phase === "reveal" ? "Studying..." : activeLocalMem.askerIndex === seatIdx ? activeLocalMem.phase === "ask" ? "Asking..." : "Asker" : activeLocalMem.guesserIndex === seatIdx ? activeLocalMem.phase === "guess" ? "Guessing..." : "Guesser" : seat.isBot ? "Bot" : "Waiting"
-										}),
-										!activeLocalMem && seat.isBot && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "text-xs font-medium text-[#A1B0A8]",
-											children: isSeatTurn ? "Playing..." : seat.deck.length === 0 ? "Out" : "Bot"
-										})
-									]
-								})]
-							}, seat.id);
-						})
+											className: "px-2 py-1 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-[11px] font-semibold text-[#FDE68A] flex items-center gap-1 cursor-pointer",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shuffle, { className: "w-3 h-3 text-[#F59E0B]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Mixup" })]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono-num text-xl font-extrabold text-[#F59E0B]",
+											children: activeLocalMem ? activeLocalMem.scores[seat.id] || 0 : seat.deck.length
+										})]
+									})]
+								}, seat.id);
+							})
+						})]
 					}),
-					banner && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: `text-center py-2 px-4 rounded-xl text-sm font-semibold border ${banner.type === "match" || banner.type === "win" ? "bg-[#F59E0B]/20 border-[#F59E0B]/55 text-[#FDE68A]" : banner.type === "penalty" ? "bg-[#2C1215]/90 border-[#7F1D1D] text-[#FECACA]" : "bg-[#0B1712]/80 border-[#243930] text-[#F7F2E7]"}`,
+					activeLocalMem && banner && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: `text-center py-2 px-4 rounded-xl text-sm font-semibold border ${banner.type === "match" || banner.type === "win" ? "bg-[#F59E0B]/20 border-[#F59E0B]/55 text-[#FDE68A]" : "bg-[#0B1712]/80 border-[#243930] text-[#F7F2E7]"}`,
 						children: banner.text
 					}),
 					activeLocalMem ? renderMemoryBoard({
@@ -47539,7 +47679,7 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 						onChooseStarter: handleLocalDeciderChooseStarter,
 						onCompleteResolve: handleLocalDeciderComplete
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "flex flex-col items-center justify-center py-4 min-h-[220px]",
+						className: "flex flex-col items-center justify-center py-6 min-h-[210px]",
 						children: localSweep ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: `relative w-32 h-40 flex items-center justify-center ${localSweep.phase === "sweep" ? localSweep.sweepTo === "bottom" ? "animate-pile-sweep-bottom" : "animate-pile-sweep-top" : ""}`,
 							children: localSweep.cards.slice(-3).map((entry, idx, arr) => {
@@ -47558,24 +47698,19 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash",
 							children: [
-								"MATCH! ",
 								localSweep.winnerName,
 								" +",
-								localSweep.lootCount,
-								" Cards"
+								localSweep.lootCount
 							]
-						})] }) : showLocalReveal ? renderMatchRevealShowcase(localMatchReveal) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						})] }) : showLocalReveal ? renderMatchRevealShowcase(localMatchReveal) : localStatus === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "bg-[#0B1712]/88 border border-[#F59E0B] rounded-2xl px-6 py-4 text-center space-y-1 animate-match-flash",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "text-xl font-display font-extrabold text-[#FDE68A]",
+								children: localWinner?.id === "draw" ? "Match Draw!" : `${localWinner?.name || "Player"} Jit Gyaa!`
+							})
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "relative w-32 h-40 flex items-center justify-center",
-							children: centerPile.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/45 bg-[#0A1A13]/65 flex flex-col items-center justify-center text-center p-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-xs text-[#FDE68A] font-medium",
-									children: "Empty Pile"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-[11px] text-[#CBD5CF] mt-1",
-									children: "Throw a Card"
-								})]
-							}) : centerPile.slice(-3).map((entry, idx, arr) => {
+							children: centerPile.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" }) : centerPile.slice(-3).map((entry, idx, arr) => {
 								const fromTop = arr.length - 1 - idx;
 								const stackPosClass = fromTop === 2 ? "-translate-y-1.5 z-10" : fromTop === 1 ? "-translate-y-0.5 z-20" : "translate-y-0 z-30";
 								const flyClass = idx === arr.length - 1 && localFlyingCard?.uid === entry.uid ? localFlyingCard.side === "bottom" ? "animate-card-throw-bottom" : "animate-card-throw-top" : "";
@@ -47587,74 +47722,39 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 									})
 								}, entry.uid);
 							})
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "mt-4 inline-flex items-center gap-3 text-xs text-[#F7F2E7] font-mono-num bg-[#0B1712]/75 border border-[#243930] px-3.5 py-1.5 rounded-xl",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-								"Table Pile: ",
-								centerPile.length,
-								" Cards"
-							] }), activeTopCard && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								"aria-hidden": "true",
-								className: "text-[#4B6B5C]",
-								children: "·"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-								"Top: ",
-								BRAND_MAP[activeTopCard.brand]?.name || activeTopCard.brand,
-								" (",
-								activeTopCard.playedByName,
-								")"
-							] })] })]
-						})] })
+						})
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					localStatus === "playing" ? activeLocalMem ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-4",
-							children: [mySeat && mySeat.deck.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MatchboxCard, {
-								brand: "nandi_red",
-								faceDown: true,
-								size: "sm",
-								onClick: !activeLocalMem && isPlayer1Turn ? () => executeLocalPlay(0) : void 0,
-								className: !activeLocalMem && isPlayer1Turn ? "ring-2 ring-[#F59E0B] hover:-translate-y-1 transition-transform" : "opacity-75"
-							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] text-[#FECACA] text-center px-1",
-								children: "0 Cards"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "text-sm font-bold text-[#F7F2E7]",
-								children: [mySeat?.name, " (You)"]
-							}), activeLocalMem ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-baseline gap-2.5",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "font-mono-num text-2xl font-bold text-[#F59E0B]",
-									children: [activeLocalMem.scores[playerId] || 0, " Won"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "text-xs text-[#A1B0A8] font-mono-num",
-									children: ["Deck: ", mySeat?.deck.length ?? totalMyCards]
-								})]
-							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "font-mono-num text-2xl font-bold text-[#F59E0B]",
-								children: [mySeat?.deck.length ?? totalMyCards, " Cards"]
-							})] })]
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "text-sm font-bold text-[#F7F2E7]",
+							children: mySeat?.name
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "font-mono-num text-2xl font-bold text-[#F59E0B]",
+							children: [activeLocalMem.scores[playerId] || 0, " Won"]
+						})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `px-4 py-2 rounded-xl font-display font-bold text-xs border ${activeLocalMem.phase === "ask" && activeLocalMem.askerIndex === 0 || activeLocalMem.phase === "guess" && activeLocalMem.guesserIndex === 0 ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#162620] text-[#CBD5CF] border-[#243930]"}`,
+							children: activeLocalMem.phase === "reveal" ? "Memorize Cards" : category === "local" ? activeLocalMem.phase === "ask" ? `${seats[activeLocalMem.askerIndex]?.name}: Tap a Card` : activeLocalMem.phase === "guess" ? `${seats[activeLocalMem.guesserIndex]?.name}: Guess Card` : "Revealing Card..." : activeLocalMem.phase === "ask" && activeLocalMem.askerIndex === 0 ? "Your Turn: Tap a Card" : activeLocalMem.phase === "guess" && activeLocalMem.guesserIndex === 0 ? "Your Turn: Guess Card" : activeLocalMem.phase === "result" ? "Revealing Card..." : "Bot Turn..."
+						})]
+					}) : isMinimalClassic && bottomSeat ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(InteractiveCardGaddi, {
+						cardCount: bottomSeat.deck.length,
+						playerName: bottomSeat.name,
+						canThrow: canSwipeBottom,
+						isMixing: localMixupFlashId === bottomSeat.id,
+						showMixup: !bottomSeat.isBot && bottomSeat.deck.length > 1,
+						onThrow: () => executeLocalPlay(activeHumanSeatIdx),
+						onMixup: () => handleLocalMixupDeck(activeHumanSeatIdx)
+					}) : null : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "text-sm font-bold text-[#F7F2E7]",
+							children: mySeat?.name
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "font-mono-num text-xl font-bold text-[#F59E0B]",
+							children: mySeat?.deck.length ?? totalMyCards
+						})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-2.5",
-							children: localStatus === "playing" ? activeLocalMem ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: `px-4 py-2 rounded-xl font-display font-bold text-xs border ${activeLocalMem.phase === "ask" && activeLocalMem.askerIndex === 0 || activeLocalMem.phase === "guess" && activeLocalMem.guesserIndex === 0 ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#162620] text-[#CBD5CF] border-[#243930]"}`,
-								children: activeLocalMem.phase === "reveal" ? "Memorize Cards" : category === "local" ? activeLocalMem.phase === "ask" ? `${seats[activeLocalMem.askerIndex]?.name}: Tap a Card` : activeLocalMem.phase === "guess" ? `${seats[activeLocalMem.guesserIndex]?.name}: Guess Card` : "Revealing Card..." : activeLocalMem.phase === "ask" && activeLocalMem.askerIndex === 0 ? "Your Turn: Tap a Card" : activeLocalMem.phase === "guess" && activeLocalMem.guesserIndex === 0 ? "Your Turn: Guess Card" : activeLocalMem.phase === "result" ? "Revealing Card..." : "Bot Turn..."
-							}) : localDecider ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "px-4 py-2 rounded-xl font-display font-bold text-xs bg-[#F59E0B]/15 text-[#FDE68A] border border-[#F59E0B]/50",
-								children: "Tera-Mera Decider Active"
-							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [mySeat && mySeat.deck.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => handleLocalMixupDeck(0),
-								className: "min-h-[48px] px-4 py-3 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shuffle, { className: "w-4 h-4 text-[#F59E0B]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: localMixupFlashId === mySeat.id ? "Mixed!" : "Mixup" })]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								disabled: !isPlayer1Turn,
-								onClick: () => executeLocalPlay(0),
-								className: `min-h-[48px] px-7 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${isPlayer1Turn ? "bg-[#E03E24] hover:bg-[#C8321A] text-white shadow-lg active:scale-95" : "bg-[#162620] border border-[#243930] text-[#6E8077] cursor-not-allowed"}`,
-								children: isPlayer1Turn ? "Throw Card" : "Opponent Turn..."
-							})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [totalMyCards > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							children: [totalMyCards > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: startOfflineMatch,
 								className: "min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer",
@@ -47663,8 +47763,8 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 								type: "button",
 								onClick: onOpenVillage,
 								className: "min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trees, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Go for Card Search in Village" })]
-							})] })
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trees, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Village Search" })]
+							})]
 						})]
 					})
 				]
@@ -47766,19 +47866,35 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 							})]
 						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "space-y-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-								className: "block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]",
-								children: ["Bot Starting Stack · ", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-mono-num text-[#FDE68A]",
-									children: friendStartCards
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]",
+									children: ["Bot Stack · ", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono-num text-[#FDE68A]",
+										children: friendStartCards
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1",
+									children: [[15, 30].map((val) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setFriendStartCards(val),
+										className: `px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${friendStartCards === val ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#0D1814] text-[#A1B0A8] border-[#243930]"}`,
+										children: val
+									}, val)), totalMyCards >= 5 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setFriendStartCards(Math.min(300, totalMyCards)),
+										className: `px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${friendStartCards === totalMyCards ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#0D1814] text-[#FDE68A] border-[#243930]"}`,
+										children: "Equal"
+									})]
 								})]
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 								type: "range",
-								min: 15,
-								max: 60,
+								min: 5,
+								max: Math.max(60, Math.min(300, totalMyCards)),
 								value: friendStartCards,
 								onChange: (e) => setFriendStartCards(Number(e.target.value)),
-								className: "w-full accent-[#F59E0B] mt-3"
+								className: "w-full accent-[#F59E0B] mt-2"
 							})]
 						})]
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -47838,19 +47954,27 @@ var TashTable = ({ playerId, playerName, uid, inventory, initialCategory = "bots
 								})]
 							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "space-y-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-									className: "block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]",
-									children: ["Friend Stack · ", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "font-mono-num text-[#FDE68A]",
-										children: friendStartCards
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+										className: "block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]",
+										children: ["Friend Stack · ", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono-num text-[#FDE68A]",
+											children: friendStartCards
+										})]
+									}), totalMyCards >= 5 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setFriendStartCards(Math.min(300, totalMyCards)),
+										className: `px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${friendStartCards === totalMyCards ? "bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]" : "bg-[#0D1814] text-[#FDE68A] border-[#243930]"}`,
+										children: "Equal"
 									})]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 									type: "range",
-									min: 15,
-									max: 60,
+									min: 5,
+									max: Math.max(60, Math.min(300, totalMyCards)),
 									value: friendStartCards,
 									onChange: (e) => setFriendStartCards(Number(e.target.value)),
-									className: "w-full accent-[#F59E0B] mt-3"
+									className: "w-full accent-[#F59E0B] mt-2"
 								})]
 							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -49172,7 +49296,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // src/App.tsx
-var VillageSearch3D = import_react.lazy(() => __vitePreload(() => import("./VillageSearch3D-BoxrIRZq.js").then((m) => ({ default: m.VillageSearch3D })), []));
+var VillageSearch3D = import_react.lazy(() => __vitePreload(() => import("./VillageSearch3D-DM4qjYSS.js").then((m) => ({ default: m.VillageSearch3D })), []));
 function getRoomCodeFromUrl() {
 	try {
 		return (new URLSearchParams(window.location.search).get("room") || "").trim().toUpperCase().slice(0, 8);
