@@ -10,6 +10,8 @@ import {
 import { db } from '../firebase';
 import {
   type CardInventory,
+  type DeciderCard,
+  type DeciderGameState,
   deckToInventory,
   inventoryToShuffledDeck,
   type MatchboxBrandId,
@@ -25,6 +27,8 @@ import {
   BRAND_MAP,
 } from '../shared/matchbox';
 import {
+  type GuestActionPayload,
+  type GuestActionType,
   type PlayDeltaPacket,
   type RoomDocState,
   type RoomPlayerRecord,
@@ -96,6 +100,24 @@ function cloneMemoryState(ms: MemoryGameState | null | undefined): MemoryGameSta
   };
 }
 
+function cloneDeciderState(ds: DeciderGameState | null | undefined): DeciderGameState | null {
+  if (!ds) return null;
+  return {
+    phase: ds.phase,
+    holderId: ds.holderId,
+    holderName: ds.holderName,
+    chooserId: ds.chooserId,
+    chooserName: ds.chooserName,
+    stack: Array.isArray(ds.stack) ? ds.stack.map((c) => ({ ...c })) : [],
+    targetUid: ds.targetUid ?? null,
+    targetBrand: ds.targetBrand ?? null,
+    hasDuplicateBrand: Boolean(ds.hasDuplicateBrand),
+    starterSide: ds.starterSide ?? null,
+    winnerId: ds.winnerId ?? null,
+    winnerName: ds.winnerName ?? null,
+  };
+}
+
 function cloneRoomDoc(docData: RoomDocState): FirestoreRoomDoc {
   const playersCopy: Record<string, FirestoreRoomPlayer> = {};
   for (const key of Object.keys(docData.players)) {
@@ -120,6 +142,7 @@ function cloneRoomDoc(docData: RoomDocState): FirestoreRoomDoc {
     matchWindowActive: Boolean(docData.matchWindowActive),
     matchBrand: docData.matchBrand ?? null,
     memoryState: cloneMemoryState(docData.memoryState),
+    deciderState: cloneDeciderState(docData.deciderState),
     lastEvent: docData.lastEvent ? { ...docData.lastEvent } : null,
     winnerId: docData.winnerId,
     winnerName: docData.winnerName,
@@ -162,6 +185,7 @@ function toPublicState(data: RoomDocState, myUid: string): RoomSnapshotResult {
       matchWindowActive: Boolean(data.matchWindowActive),
       matchBrand: data.matchBrand ?? null,
       memoryState: cloneMemoryState(data.memoryState),
+      deciderState: cloneDeciderState(data.deciderState),
       lastEvent: data.lastEvent,
       winnerId: data.winnerId,
       winnerName: data.winnerName,
@@ -190,13 +214,8 @@ function checkVictory(room: RoomDocState, ts: number): boolean {
     .map((id) => room.players[id])
     .filter((s): s is FirestoreRoomPlayer => Boolean(s) && s.deck.length > 0);
 
-  if (activeSeats.length === 1 && room.playerIds.length >= 2) {
+  if (activeSeats.length === 1 && room.centerPile.length === 0 && room.playerIds.length >= 2) {
     const champ = activeSeats[0];
-    if (room.centerPile.length > 0) {
-      champ.deck.push(...room.centerPile.map((c) => c.brand));
-      champ.cardCount = champ.deck.length;
-      room.centerPile = [];
-    }
     const prevMatchEvent = room.lastEvent?.type === 'match' ? room.lastEvent : null;
     const matchedBrand = prevMatchEvent?.matchedBrand;
     const matchInfoText = matchedBrand
@@ -205,6 +224,7 @@ function checkVictory(room: RoomDocState, ts: number): boolean {
     room.status = 'finished';
     room.matchWindowActive = false;
     room.matchBrand = null;
+    room.deciderState = null;
     room.winnerId = champ.id;
     room.winnerName = champ.name.slice(0, 40);
     room.lastEvent = {
@@ -227,9 +247,60 @@ function checkVictory(room: RoomDocState, ts: number): boolean {
   }
 
   if (activeSeats.length === 0 && room.playerIds.length > 0) {
+    if (room.centerPile.length >= 2) {
+      const topEntry = room.centerPile[room.centerPile.length - 1];
+      const holder = room.players[topEntry.playedById] || room.players[room.playerIds[0]];
+      let chooserId: string | null = null;
+      for (let i = room.centerPile.length - 2; i >= 0; i--) {
+        const pid = room.centerPile[i].playedById;
+        if (pid !== holder.id && room.players[pid]) {
+          chooserId = pid;
+          break;
+        }
+      }
+      if (!chooserId) {
+        chooserId = room.playerIds.find((id) => id !== holder.id) || holder.id;
+      }
+      const chooser = room.players[chooserId] || holder;
+      const stack: DeciderCard[] = room.centerPile.map((c, idx) => ({
+        uid: (c.uid || `dc_${ts}_${idx}`).slice(0, 64),
+        brand: c.brand,
+        isTarget: false,
+      }));
+      room.centerPile = [];
+      room.matchWindowActive = false;
+      room.matchBrand = null;
+      room.deciderState = {
+        phase: 'choose_card',
+        holderId: holder.id,
+        holderName: holder.name.slice(0, 40),
+        chooserId: chooser.id,
+        chooserName: chooser.name.slice(0, 40),
+        stack,
+        targetUid: null,
+        targetBrand: null,
+        hasDuplicateBrand: false,
+        starterSide: null,
+        winnerId: null,
+        winnerName: null,
+      };
+      room.lastEvent = {
+        type: 'info',
+        actorId: holder.id,
+        actorName: holder.name.slice(0, 40),
+        message: `All cards ran out! ${holder.name} took all ${stack.length} cards — ${chooser.name} picks 1 card for Tera-Mera!`.slice(
+          0,
+          200,
+        ),
+        timestamp: ts,
+      };
+      return true;
+    }
+
     room.status = 'finished';
     room.matchWindowActive = false;
     room.matchBrand = null;
+    room.deciderState = null;
     room.winnerId = null;
     room.winnerName = 'Draw';
     room.lastEvent = {
@@ -297,7 +368,9 @@ function applyPlayCardMutation(
     offsetY: number;
   },
 ): PlayMutationResult {
-  if (room.status !== 'playing' || room.ruleMode !== 'classic') return { changed: false };
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || room.deciderState) {
+    return { changed: false };
+  }
 
   const turnUid = room.playerIds[room.currentTurnIndex];
   if (turnUid !== uid) return { changed: false };
@@ -360,6 +433,218 @@ function applyPlayCardMutation(
   }
 
   return { changed: true, brand, ts, rotation, offsetX, offsetY };
+}
+
+function applyMixupDeckMutation(room: RoomDocState, uid: string): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || room.deciderState) {
+    return { changed: false };
+  }
+  const seat = room.players[uid];
+  if (!seat || seat.deck.length <= 1) return { changed: false };
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  seat.deck = shuffleArray(seat.deck);
+  seat.cardCount = seat.deck.length;
+  room.lastEvent = {
+    type: 'info',
+    actorId: uid,
+    actorName: seat.name.slice(0, 40),
+    message: `${seat.name} mixed up their ${seat.deck.length} cards.`.slice(0, 200),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderPickMutation(
+  room: RoomDocState,
+  uid: string,
+  targetUid: string,
+): { changed: boolean; error?: string } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || !room.deciderState) {
+    return { changed: false };
+  }
+  const ds = room.deciderState;
+  if (ds.phase !== 'choose_card' || ds.chooserId !== uid) return { changed: false };
+
+  const picked = ds.stack.find((c) => c.uid === targetUid);
+  if (!picked) return { changed: false, error: 'Card not found in stack.' };
+
+  const sameBrandCount = ds.stack.filter((c) => c.brand === picked.brand).length;
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+
+  ds.stack = ds.stack.map((c) => ({ ...c, isTarget: c.uid === targetUid }));
+  ds.targetUid = picked.uid;
+  ds.targetBrand = picked.brand;
+  ds.hasDuplicateBrand = sameBrandCount > 1;
+  ds.phase = 'arrange';
+
+  const brandName = BRAND_MAP[picked.brand]?.name || picked.brand;
+  room.lastEvent = {
+    type: 'info',
+    actorId: uid,
+    actorName: ds.chooserName.slice(0, 40),
+    message: `${ds.chooserName} chose ${brandName}${sameBrandCount > 1 ? ' (marked ★)' : ''}. ${ds.holderName} hides it now!`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderShuffleMutation(room: RoomDocState, uid: string): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || !room.deciderState) {
+    return { changed: false };
+  }
+  const ds = room.deciderState;
+  if (ds.phase !== 'arrange' || ds.holderId !== uid) return { changed: false };
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  ds.stack = shuffleArray(ds.stack);
+  room.lastEvent = {
+    type: 'info',
+    actorId: uid,
+    actorName: ds.holderName.slice(0, 40),
+    message: `${ds.holderName} shuffled the Tera-Mera stack.`.slice(0, 200),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderMoveMutation(
+  room: RoomDocState,
+  uid: string,
+  insertIndex: number,
+): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || !room.deciderState) {
+    return { changed: false };
+  }
+  const ds = room.deciderState;
+  if (ds.phase !== 'arrange' || ds.holderId !== uid || !ds.targetUid) return { changed: false };
+
+  const curIdx = ds.stack.findIndex((c) => c.uid === ds.targetUid || c.isTarget);
+  if (curIdx < 0) return { changed: false };
+  const clamped = Math.max(0, Math.min(ds.stack.length - 1, Math.floor(insertIndex)));
+  if (curIdx === clamped) return { changed: false };
+
+  const nextStack = [...ds.stack];
+  const [moved] = nextStack.splice(curIdx, 1);
+  nextStack.splice(clamped, 0, moved);
+  ds.stack = nextStack;
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  room.lastEvent = {
+    type: 'info',
+    actorId: uid,
+    actorName: ds.holderName.slice(0, 40),
+    message: `${ds.holderName} adjusted hidden card position.`.slice(0, 200),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderConfirmHideMutation(room: RoomDocState, uid: string): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || !room.deciderState) {
+    return { changed: false };
+  }
+  const ds = room.deciderState;
+  if (ds.phase !== 'arrange' || ds.holderId !== uid || !ds.targetUid) return { changed: false };
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  ds.phase = 'choose_starter';
+  room.lastEvent = {
+    type: 'info',
+    actorId: uid,
+    actorName: ds.holderName.slice(0, 40),
+    message: `Card hidden! ${ds.chooserName}, choose Tera or Mera side to start dealing!`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderChooseStarterMutation(
+  room: RoomDocState,
+  uid: string,
+  starterSide: 'chooser' | 'holder',
+): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || !room.deciderState) {
+    return { changed: false };
+  }
+  const ds = room.deciderState;
+  if (ds.phase !== 'choose_starter' || ds.chooserId !== uid) return { changed: false };
+
+  const targetIdx = ds.stack.findIndex((c) => c.uid === ds.targetUid || c.isTarget);
+  if (targetIdx < 0) return { changed: false };
+
+  const winningSide: 'chooser' | 'holder' =
+    targetIdx % 2 === 0 ? starterSide : starterSide === 'chooser' ? 'holder' : 'chooser';
+  const winnerId = winningSide === 'holder' ? ds.holderId : ds.chooserId;
+  const winnerName = winningSide === 'holder' ? ds.holderName : ds.chooserName;
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+
+  ds.starterSide = starterSide;
+  ds.winnerId = winnerId;
+  ds.winnerName = winnerName.slice(0, 40);
+  ds.phase = 'dealing';
+  room.lastEvent = {
+    type: 'info',
+    actorId: uid,
+    actorName: ds.chooserName.slice(0, 40),
+    message: `${ds.chooserName} picked ${starterSide === 'chooser' ? `${ds.chooserName} (Mera)` : `${ds.holderName} (Tera)`} first — Dealing Tera-Mera!`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderResolveMutation(room: RoomDocState): { changed: boolean } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || !room.deciderState) {
+    return { changed: false };
+  }
+  const ds = room.deciderState;
+  if (ds.phase !== 'dealing' || !ds.starterSide) return { changed: false };
+
+  const targetIdx = ds.stack.findIndex((c) => c.uid === ds.targetUid || c.isTarget);
+  if (targetIdx < 0) return { changed: false };
+
+  const winningSide: 'chooser' | 'holder' =
+    targetIdx % 2 === 0 ? ds.starterSide : ds.starterSide === 'chooser' ? 'holder' : 'chooser';
+  const winUid = winningSide === 'holder' ? ds.holderId : ds.chooserId;
+  const winnerSeat = room.players[winUid];
+  if (!winnerSeat) return { changed: false };
+
+  const lootCount = ds.stack.length;
+  winnerSeat.deck.push(...ds.stack.map((c) => c.brand));
+  winnerSeat.cardCount = winnerSeat.deck.length;
+
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+  ds.phase = 'resolved';
+  ds.winnerId = winnerSeat.id;
+  ds.winnerName = winnerSeat.name.slice(0, 40);
+
+  room.status = 'finished';
+  room.winnerId = winnerSeat.id;
+  room.winnerName = winnerSeat.name.slice(0, 40);
+  room.lastEvent = {
+    type: 'win',
+    winnerId: winnerSeat.id,
+    winnerName: winnerSeat.name.slice(0, 40),
+    actorId: winnerSeat.id,
+    actorName: winnerSeat.name.slice(0, 40),
+    ...(ds.targetBrand ? { matchedBrand: ds.targetBrand } : {}),
+    lootedCount: lootCount,
+    message: `Tera-Mera Decider! Chosen card landed on ${winnerSeat.name}'s side — won all ${lootCount} cards!`.slice(
+      0,
+      200,
+    ),
+    timestamp: ts,
+  };
+  return { changed: true };
 }
 
 function applyMemoryHideMutation(room: RoomDocState, _uid: string): { changed: boolean } {
@@ -586,6 +871,7 @@ async function writePlayingStateUpdate(room: RoomDocState): Promise<void> {
     matchWindowActive: room.matchWindowActive,
     matchBrand: room.matchBrand,
     memoryState: room.memoryState,
+    deciderState: room.deciderState,
     lastEvent: room.lastEvent,
     winnerId: room.winnerId,
     winnerName: room.winnerName,
@@ -641,7 +927,10 @@ function publishHostDeltaPlay(
   };
   ctrl.p2p.broadcastDelta(packet);
 
-  const critical = nextDoc.status === 'finished' || nextDoc.lastEvent?.type === 'match';
+  const critical =
+    nextDoc.status === 'finished' ||
+    nextDoc.lastEvent?.type === 'match' ||
+    Boolean(nextDoc.deciderState);
   scheduleHostCheckpoint(ctrl, critical);
 }
 
@@ -654,7 +943,8 @@ function publishHostFullState(ctrl: ActiveRoomController, nextDoc: FirestoreRoom
   const critical =
     nextDoc.status === 'finished' ||
     nextDoc.memoryState?.phase === 'ask' ||
-    nextDoc.memoryState?.phase === 'result';
+    nextDoc.memoryState?.phase === 'result' ||
+    Boolean(nextDoc.deciderState);
   scheduleHostCheckpoint(ctrl, critical);
 }
 
@@ -706,6 +996,7 @@ export async function createOnlineRoom(params: {
         matchWindowActive: false,
         matchBrand: null,
         memoryState: null,
+        deciderState: null,
         lastEvent: {
           type: 'info',
           message: `Room ${code} created. Share the code with friends.`,
@@ -869,6 +1160,34 @@ export function subscribeOnlineRoom(
         const res = applyPlayCardMutation(working, fromUid);
         if (!res.changed) return;
         publishHostDeltaPlay(ctrl, working, fromUid, res);
+      } else if (action === 'mixup_deck') {
+        const res = applyMixupDeckMutation(working, fromUid);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'decider_pick' && payload?.targetUid) {
+        const res = applyDeciderPickMutation(working, fromUid, payload.targetUid);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'decider_shuffle') {
+        const res = applyDeciderShuffleMutation(working, fromUid);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'decider_move' && typeof payload?.insertIndex === 'number') {
+        const res = applyDeciderMoveMutation(working, fromUid, payload.insertIndex);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'decider_confirm_hide') {
+        const res = applyDeciderConfirmHideMutation(working, fromUid);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'decider_choose_starter' && payload?.starterSide) {
+        const res = applyDeciderChooseStarterMutation(working, fromUid, payload.starterSide);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
+      } else if (action === 'decider_resolve') {
+        const res = applyDeciderResolveMutation(working);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
       } else if (action === 'memory_hide') {
         const res = applyMemoryHideMutation(working, fromUid);
         if (!res.changed) return;
@@ -1209,6 +1528,7 @@ export async function startOnlineMatch(code: string, uid: string): Promise<void>
       matchWindowActive: false,
       matchBrand: null,
       memoryState: nextMemoryState,
+      deciderState: null,
       winnerId: null,
       winnerName: null,
       currentTurnIndex: firstIdx,
@@ -1227,6 +1547,7 @@ export async function startOnlineMatch(code: string, uid: string): Promise<void>
       matchWindowActive: nextDoc.matchWindowActive,
       matchBrand: nextDoc.matchBrand,
       memoryState: nextDoc.memoryState,
+      deciderState: nextDoc.deciderState,
       winnerId: nextDoc.winnerId,
       winnerName: nextDoc.winnerName,
       currentTurnIndex: nextDoc.currentTurnIndex,
@@ -1298,6 +1619,7 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
       matchWindowActive: room.matchWindowActive,
       matchBrand: room.matchBrand,
       memoryState: room.memoryState ?? null,
+      deciderState: room.deciderState ?? null,
       lastEvent: room.lastEvent,
       winnerId: room.winnerId,
       winnerName: room.winnerName,
@@ -1306,12 +1628,12 @@ export async function playOnlineCard(code: string, uid: string): Promise<void> {
   });
 }
 
-async function runMemoryRoomAction(
+async function runRoomAction(
   code: string,
   uid: string,
-  p2pAction: 'memory_hide' | 'memory_ask' | 'memory_guess' | 'memory_next',
+  p2pAction: Exclude<GuestActionType, 'play_card'>,
   mutator: (room: RoomDocState) => { changed: boolean; error?: string },
-  payload?: { cardIdx?: number; brand?: MatchboxBrandId },
+  payload?: GuestActionPayload,
 ): Promise<void> {
   const ctrl = activeControllers.get(code);
 
@@ -1366,6 +1688,7 @@ async function runMemoryRoomAction(
       matchWindowActive: room.matchWindowActive,
       matchBrand: room.matchBrand,
       memoryState: room.memoryState ?? null,
+      deciderState: room.deciderState ?? null,
       lastEvent: room.lastEvent,
       winnerId: room.winnerId,
       winnerName: room.winnerName,
@@ -1374,8 +1697,74 @@ async function runMemoryRoomAction(
   });
 }
 
+export function mixupOnlineDeck(code: string, uid: string): Promise<void> {
+  return runRoomAction(code, uid, 'mixup_deck', (room) =>
+    applyMixupDeckMutation(room, uid),
+  );
+}
+
+export function pickOnlineDeciderCard(
+  code: string,
+  uid: string,
+  targetUid: string,
+): Promise<void> {
+  return runRoomAction(
+    code,
+    uid,
+    'decider_pick',
+    (room) => applyDeciderPickMutation(room, uid, targetUid),
+    { targetUid },
+  );
+}
+
+export function shuffleOnlineDeciderStack(code: string, uid: string): Promise<void> {
+  return runRoomAction(code, uid, 'decider_shuffle', (room) =>
+    applyDeciderShuffleMutation(room, uid),
+  );
+}
+
+export function moveOnlineDeciderTarget(
+  code: string,
+  uid: string,
+  insertIndex: number,
+): Promise<void> {
+  return runRoomAction(
+    code,
+    uid,
+    'decider_move',
+    (room) => applyDeciderMoveMutation(room, uid, insertIndex),
+    { insertIndex },
+  );
+}
+
+export function confirmOnlineDeciderHide(code: string, uid: string): Promise<void> {
+  return runRoomAction(code, uid, 'decider_confirm_hide', (room) =>
+    applyDeciderConfirmHideMutation(room, uid),
+  );
+}
+
+export function chooseOnlineDeciderStarter(
+  code: string,
+  uid: string,
+  starterSide: 'chooser' | 'holder',
+): Promise<void> {
+  return runRoomAction(
+    code,
+    uid,
+    'decider_choose_starter',
+    (room) => applyDeciderChooseStarterMutation(room, uid, starterSide),
+    { starterSide },
+  );
+}
+
+export function resolveOnlineDecider(code: string, uid: string): Promise<void> {
+  return runRoomAction(code, uid, 'decider_resolve', (room) =>
+    applyDeciderResolveMutation(room),
+  );
+}
+
 export function hideOnlineMemoryCards(code: string, uid: string): Promise<void> {
-  return runMemoryRoomAction(code, uid, 'memory_hide', (room) =>
+  return runRoomAction(code, uid, 'memory_hide', (room) =>
     applyMemoryHideMutation(room, uid),
   );
 }
@@ -1385,7 +1774,7 @@ export function askOnlineMemoryCard(
   uid: string,
   cardIdx: number,
 ): Promise<void> {
-  return runMemoryRoomAction(
+  return runRoomAction(
     code,
     uid,
     'memory_ask',
@@ -1399,7 +1788,7 @@ export function guessOnlineMemoryCard(
   uid: string,
   brand: MatchboxBrandId,
 ): Promise<void> {
-  return runMemoryRoomAction(
+  return runRoomAction(
     code,
     uid,
     'memory_guess',
@@ -1409,7 +1798,7 @@ export function guessOnlineMemoryCard(
 }
 
 export function advanceOnlineMemoryTurn(code: string, uid: string): Promise<void> {
-  return runMemoryRoomAction(code, uid, 'memory_next', (room) =>
+  return runRoomAction(code, uid, 'memory_next', (room) =>
     applyMemoryNextTurnMutation(room),
   );
 }

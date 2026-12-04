@@ -1168,17 +1168,17 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
 
   if (webglError || loadError) {
     return (
-      <div className="w-full h-[calc(100dvh-120px)] bg-[#F6F4EE] flex items-center justify-center p-6">
-        <div className="max-w-md bg-white border border-[#E4DFD3] rounded-2xl p-6 space-y-4 shadow-sm">
-          <h2 className="text-xl font-display font-bold text-[#14181F]">
+      <div className="w-full h-[calc(100dvh-108px)] md:h-[calc(100dvh-64px)] bg-[#0A1310] flex items-center justify-center p-6">
+        <div className="max-w-md club-panel rounded-2xl p-6 space-y-4 shadow-2xl">
+          <h2 className="text-xl font-display font-bold text-[#F7F2E7]">
             Village 3D Unavailable
           </h2>
-          <p className="text-sm text-[#5A6270]">{webglError || loadError}</p>
+          <p className="text-sm text-[#A1B0A8]">{webglError || loadError}</p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={onExit}
-              className="px-4 py-2 rounded-lg bg-[#D9381E] text-white text-sm font-semibold cursor-pointer"
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold cursor-pointer transition-colors"
             >
               Back to Table
             </button>
@@ -1189,21 +1189,21 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
   }
 
   return (
-    <div className="relative w-full h-[calc(100dvh-120px)] overflow-hidden bg-[#2b3025] select-none">
+    <div className="relative w-full h-[calc(100dvh-108px)] md:h-[calc(100dvh-64px)] overflow-hidden bg-[#0A1310] select-none">
       {/* Isolated WebGL mount container */}
       <div ref={mountRef} className="w-full h-full touch-none" />
 
       {/* Loading Backdrop while Clock Tower + New Peak + 4 Characters load */}
       {!sceneReady && (
-        <div className="absolute inset-0 z-20 bg-[#14181F] flex flex-col items-center justify-center p-6 text-center">
+        <div className="absolute inset-0 z-20 bg-[#0A1310] flex flex-col items-center justify-center p-6 text-center">
           <div className="w-full max-w-xs space-y-4">
-            <h2 className="text-lg font-display font-bold text-white">
+            <h2 className="text-lg font-display font-bold text-[#F7F2E7]">
               Loading Clock Tower &amp; New Peak
             </h2>
-            <p className="text-xs text-[#D1D5DB]">
+            <p className="text-xs text-[#A1B0A8]">
               Hero, Suneo, Baby &amp; Tobot Z taiyaar ho rahe hain...
             </p>
-            <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-[#162620] border border-[#243930] overflow-hidden">
               <div
                 className="h-full bg-[#F59E0B] transition-all duration-200"
                 style={{ width: `${loadingPct}%` }}
@@ -1218,25 +1218,25 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
 
       {/* Top HUD Bar */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 z-10">
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-3 bg-[#14181F]/92 border border-white/15 rounded-xl px-3 py-2 shadow-lg max-w-full">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-3 bg-[#0D1814]/92 backdrop-blur-md border border-[#243930] rounded-xl px-3 py-2 shadow-xl max-w-full">
           <button
             type="button"
             onClick={onExit}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E03E24] hover:bg-[#C8321A] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Table</span>
           </button>
 
-          <span className="text-xs font-semibold text-white/90 hidden sm:inline">
+          <span className="text-xs font-semibold text-[#FDE68A] hidden sm:inline">
             Clock Tower &amp; New Peak
           </span>
 
-          <div className="text-xs text-[#E5E7EB] flex items-center gap-2">
+          <div className="text-xs text-[#E5ECE8] flex items-center gap-2">
             <span className="font-mono-num font-bold text-[#F59E0B]">
               +{sessionCollected} Found
             </span>
-            <span aria-hidden="true" className="text-white/30">·</span>
+            <span aria-hidden="true" className="text-[#2E483D]">·</span>
             <span className="font-mono-num font-semibold">
               {totalCards} Cards
             </span>
@@ -1244,12 +1244,12 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         </div>
 
         {nearestInfo && (
-          <div className="bg-[#14181F]/92 border border-white/15 rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs shadow-lg">
+          <div className="bg-[#0D1814]/92 backdrop-blur-md border border-[#243930] rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs shadow-xl">
             <Compass
               className="w-4 h-4 text-[#F59E0B] transition-transform duration-150"
               style={{ transform: `rotate(${nearestInfo.angleDeg}deg)` }}
             />
-            <span className="text-white font-medium whitespace-nowrap">
+            <span className="text-[#F7F2E7] font-medium whitespace-nowrap">
               {nearestInfo.brandName}
             </span>
             <span className="font-mono-num text-[#F59E0B] font-bold">
@@ -1263,10 +1263,10 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
       {recentPickup && (
         <div
           key={recentPickup.id}
-          className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 bg-[#14181F]/95 border border-[#F59E0B]/60 rounded-lg px-4 py-2 flex items-center gap-2 shadow-xl animate-match-flash z-10"
+          className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 bg-[#0D1814]/95 border border-[#F59E0B]/60 rounded-xl px-4 py-2 flex items-center gap-2 shadow-xl animate-match-flash z-10"
         >
           <Sparkles className="w-4 h-4 text-[#F59E0B]" />
-          <span className="text-sm font-display font-bold text-white whitespace-nowrap">
+          <span className="text-sm font-display font-bold text-[#FDE68A] whitespace-nowrap">
             +1 {BRAND_MAP[recentPickup.brand].name} ({BRAND_MAP[recentPickup.brand].label})
           </span>
         </div>
@@ -1277,7 +1277,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
-          className="pointer-events-auto mb-1.5 flex items-center gap-1 px-3 py-1 rounded-t-lg bg-[#14181F]/90 border border-white/15 text-[11px] font-semibold text-[#E5E7EB] hover:text-white cursor-pointer whitespace-nowrap"
+          className="pointer-events-auto mb-1.5 flex items-center gap-1 px-3 py-1 rounded-t-lg bg-[#0D1814]/90 border border-[#243930] text-[11px] font-semibold text-[#CBD5CF] hover:text-[#FDE68A] cursor-pointer whitespace-nowrap"
         >
           {dockCollapsed ? (
             <>
@@ -1293,8 +1293,8 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         </button>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 bg-[#14181F]/92 border border-white/15 rounded-xl px-2.5 py-2 shadow-xl">
-            <div className="flex items-center gap-1 pr-1.5 border-r border-white/15">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 bg-[#0D1814]/92 backdrop-blur-md border border-[#243930] rounded-xl px-2.5 py-2 shadow-xl">
+            <div className="flex items-center gap-1 pr-1.5 border-r border-[#243930]">
               <UserCheck className="w-3.5 h-3.5 text-[#F59E0B] hidden sm:block mr-0.5" />
               {CHARACTER_SPECS.map((spec) => {
                 const isSelected = activeChar === spec.id;
@@ -1305,8 +1305,8 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
                     onClick={() => switchCharFnRef.current?.(spec.id)}
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       isSelected
-                        ? 'bg-[#D9381E] text-white'
-                        : 'bg-white/10 text-[#E5E7EB] hover:bg-white/20'
+                        ? 'bg-[#E03E24] text-white'
+                        : 'bg-[#162620] text-[#CBD5CF] hover:text-[#F7F2E7] hover:bg-[#1E332B]'
                     }`}
                   >
                     {spec.name}
@@ -1320,8 +1320,8 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
               onClick={toggleSprintLock}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                 sprintLocked
-                  ? 'bg-[#F59E0B] text-[#14181F]'
-                  : 'bg-white/10 text-[#E5E7EB] hover:bg-white/20'
+                  ? 'bg-[#F59E0B] text-[#0A1310]'
+                  : 'bg-[#162620] text-[#CBD5CF] hover:text-[#F7F2E7] hover:bg-[#1E332B]'
               }`}
               title="Toggle Auto-Sprint"
             >
@@ -1332,7 +1332,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
             <button
               type="button"
               onClick={() => resetPosFnRef.current?.()}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#E5E7EB] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-lg bg-[#162620] hover:bg-[#1E332B] text-[#CBD5CF] hover:text-[#F7F2E7] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
               title="Warp to Clock Tower Plaza (R)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1342,7 +1342,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
             <button
               type="button"
               onClick={() => warpToPeakFnRef.current?.()}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#E5E7EB] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-lg bg-[#162620] hover:bg-[#1E332B] text-[#CBD5CF] hover:text-[#F7F2E7] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
               title="Walk or Warp to New Peak"
             >
               <MapPin className="w-3.5 h-3.5 text-[#F59E0B]" />
@@ -1358,11 +1358,11 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
         onPointerMove={handleJoyMove}
         onPointerUp={handleJoyEnd}
         onPointerCancel={handleJoyEnd}
-        className="absolute bottom-16 sm:bottom-6 left-4 w-24 h-24 rounded-full bg-[#14181F]/78 border-2 border-white/25 flex items-center justify-center touch-none z-10 md:opacity-80 hover:opacity-100"
+        className="absolute bottom-16 sm:bottom-6 left-4 w-24 h-24 rounded-full bg-[#0D1814]/82 border-2 border-[#2C453B] flex items-center justify-center touch-none z-10 md:opacity-85 hover:opacity-100"
         aria-label="Move Joystick"
       >
         <div
-          className="w-10 h-10 rounded-full bg-[#F59E0B] border-2 border-[#14181F] shadow-md pointer-events-none"
+          className="w-10 h-10 rounded-full bg-[#F59E0B] border-2 border-[#0A1310] shadow-md pointer-events-none"
           style={{
             transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
           }}
@@ -1386,7 +1386,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
           onPointerLeave={() => {
             sprintHoldRef.current = false;
           }}
-          className="md:hidden w-13 h-13 rounded-full bg-[#14181F]/88 border border-white/25 text-white text-xs font-bold flex flex-col items-center justify-center active:scale-95 touch-none"
+          className="md:hidden w-13 h-13 rounded-full bg-[#0D1814]/90 border border-[#2C453B] text-[#F7F2E7] text-xs font-bold flex flex-col items-center justify-center active:scale-95 touch-none"
         >
           <Footprints className="w-4 h-4 text-[#F59E0B]" />
           <span>Run</span>
@@ -1398,7 +1398,7 @@ export const VillageSearch3D: React.FC<VillageSearch3DProps> = ({
             e.stopPropagation();
             jumpBufferRef.current = 0.14;
           }}
-          className="w-16 h-16 rounded-full bg-[#D9381E] border-2 border-white/25 text-white text-xs font-bold flex items-center justify-center shadow-lg active:scale-95 cursor-pointer touch-none"
+          className="w-16 h-16 rounded-full bg-[#E03E24] border-2 border-[#FDE68A]/35 text-white text-xs font-bold flex items-center justify-center shadow-lg active:scale-95 cursor-pointer touch-none"
         >
           Jump
         </button>

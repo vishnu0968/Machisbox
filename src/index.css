@@ -1,19 +1,19 @@
 @import "tailwindcss" source("../src");
 @source "../index.html";
-@source not "../src/matchbox-deck.apk";
 
 @layer base {
   :root {
     --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    color-scheme: dark;
   }
 
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f6f4ee;
-    color: #14181f;
+    background-color: #0a1310;
+    color: #f7f2e7;
     overflow-x: hidden;
     overscroll-behavior-x: none;
     max-width: 100%;
@@ -21,6 +21,7 @@
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   .font-mono-num {
@@ -29,32 +30,47 @@
   }
 }
 
-/* Classic Emerald Felt Card Table with subtle woven texture */
-.felt-table {
-  background-color: #0f4a33;
+/* Club Backdrop */
+.club-backdrop {
+  background-color: #0a1310;
   background-image:
-    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.25) 75%),
-    repeating-linear-gradient(
-      45deg,
-      rgba(255, 255, 255, 0.018) 0px,
-      rgba(255, 255, 255, 0.018) 1px,
-      transparent 1px,
-      transparent 5px
-    );
+    radial-gradient(ellipse 80% 45% at 50% 0%, rgba(18, 92, 62, 0.24) 0%, transparent 70%),
+    radial-gradient(circle at 85% 90%, rgba(245, 158, 11, 0.06) 0%, transparent 55%);
+}
+
+/* Elevated Structural Club Panel */
+.club-panel {
+  background-color: #111e19;
+  border: 1px solid #243930;
+}
+
+/* Ground Courtyard Playing Surface across all game modes */
+.felt-table {
+  background-color: #2c2823;
+  background-image:
+    radial-gradient(circle at 50% 45%, rgba(12, 18, 15, 0.2) 0%, rgba(8, 14, 12, 0.56) 100%),
+    url('/assets/aistudio/IMG_20261204_125114_33e7f25a.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  box-shadow:
+    inset 0 0 0 1px rgba(245, 158, 11, 0.28),
+    inset 0 18px 40px rgba(0, 0, 0, 0.35),
+    0 20px 44px rgba(0, 0, 0, 0.45);
 }
 
 /* Cardboard back grain for matchbox cards */
 .cardboard-back {
   background-color: #ebe2ce;
   background-image:
-    radial-gradient(rgba(120, 96, 62, 0.14) 1px, transparent 0),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.4) 0%, rgba(205, 188, 156, 0.3) 100%);
+    radial-gradient(rgba(120, 96, 62, 0.16) 1px, transparent 0),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.42) 0%, rgba(205, 188, 156, 0.34) 100%);
   background-size: 8px 8px, 100% 100%;
 }
 
 @keyframes matchFlash {
   0% { transform: scale(0.94); opacity: 0; }
-  45% { transform: scale(1.05); opacity: 1; }
+  45% { transform: scale(1.04); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
 

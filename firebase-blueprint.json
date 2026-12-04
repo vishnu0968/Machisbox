@@ -132,6 +132,10 @@
           "type": "object",
           "description": "Active Memory Guess board state (reveal, ask, guess, result phases) or null in Classic mode."
         },
+        "deciderState": {
+          "type": "object",
+          "description": "End-of-deck Tera-Mera tie-breaker state (choose_card, arrange, choose_starter, dealing, resolved) or null."
+        },
         "lastEvent": {
           "type": "object",
           "description": "Latest room banner event metadata including optional actorId, actorName, previousCardByName, matchedBrand, and lootedCount for pair reveal showcase."
@@ -168,6 +172,7 @@
         "matchWindowActive",
         "matchBrand",
         "memoryState",
+        "deciderState",
         "lastEvent",
         "winnerId",
         "winnerName",

@@ -98,6 +98,7 @@ function toPublicRoom(room: ServerRoom): PublicRoomState {
     matchWindowActive: room.matchWindowActive,
     matchBrand: room.matchBrand,
     memoryState: room.memoryState,
+    deciderState: null,
     lastEvent: room.lastEvent,
     winnerId: room.winnerId,
     winnerName: room.winnerName,

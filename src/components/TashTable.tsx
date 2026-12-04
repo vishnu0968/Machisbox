@@ -1,17 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   Bot,
   Check,
   Copy,
   Eye,
   EyeOff,
   HelpCircle,
+  Lock,
   LogOut,
   Pencil,
   Play,
   RotateCcw,
   Send,
+  Shuffle,
   Sparkles,
+  Star,
   Trees,
   UserCheck,
   UserPlus,
@@ -24,6 +30,8 @@ import {
   CardInventory,
   countInventory,
   createCustomCountInventory,
+  DeciderCard,
+  DeciderGameState,
   deckToInventory,
   inventoryToShuffledDeck,
   MATCHBOX_BRANDS,
@@ -38,14 +46,21 @@ import {
 import {
   advanceOnlineMemoryTurn,
   askOnlineMemoryCard,
+  chooseOnlineDeciderStarter,
+  confirmOnlineDeciderHide,
   createOnlineRoom,
   guessOnlineMemoryCard,
   hideOnlineMemoryCards,
   joinOnlineRoom,
   leaveOnlineRoom,
+  mixupOnlineDeck,
+  moveOnlineDeciderTarget,
+  pickOnlineDeciderCard,
   playOnlineCard,
+  resolveOnlineDecider,
   setOnlineCardsPerPlayer,
   setOnlineRuleMode,
+  shuffleOnlineDeciderStack,
   startOnlineMatch,
   subscribeOnlineRoom,
   syncOnlineInventory,
@@ -149,9 +164,10 @@ export const TashTable: React.FC<TashTableProps> = ({
     'Player 4',
   ]);
 
-  // Inline player name editing
+  // Inline player name editing & rules modal
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(playerName);
+  const [showRulesModal, setShowRulesModal] = useState(false);
 
   // Local / Bots match state
   const [localStatus, setLocalStatus] = useState<'setup' | 'playing' | 'finished'>('setup');
@@ -159,6 +175,10 @@ export const TashTable: React.FC<TashTableProps> = ({
   const [turnIndex, setTurnIndex] = useState(0);
   const [centerPile, setCenterPile] = useState<PlayedCardEntry[]>([]);
   const [localMemory, setLocalMemory] = useState<MemoryGameState | null>(null);
+  const [localDecider, setLocalDecider] = useState<DeciderGameState | null>(null);
+  const [localDeciderPrivacyOpen, setLocalDeciderPrivacyOpen] = useState(false);
+  const [localDealStep, setLocalDealStep] = useState(0);
+  const [localMixupFlashId, setLocalMixupFlashId] = useState<string | null>(null);
   const [memoryCountdownSecs, setMemoryCountdownSecs] = useState<number>(0);
   const [localMatchReveal, setLocalMatchReveal] = useState<MatchRevealState | null>(null);
   const [localBotPause, setLocalBotPause] = useState(false);
@@ -184,6 +204,8 @@ export const TashTable: React.FC<TashTableProps> = ({
     }
   });
   const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineDealStep, setOnlineDealStep] = useState(0);
+  const [onlineMixupFlash, setOnlineMixupFlash] = useState(false);
   const [joinCodeInput, setJoinCodeInput] = useState(initialJoinCode.toUpperCase());
   const [onlineRoom, setOnlineRoom] = useState<PublicRoomState | null>(null);
   const [onlineTopCard, setOnlineTopCard] = useState<MatchboxBrandId | null>(null);
@@ -631,7 +653,8 @@ export const TashTable: React.FC<TashTableProps> = ({
               if (
                 next.ruleMode === 'classic' &&
                 newEvent.matchedBrand &&
-                !alreadyStartedOptimistically
+                !alreadyStartedOptimistically &&
+                !next.deciderState
               ) {
                 const throwUid = `match_${newEvent.timestamp}`;
                 const cardsToSweep: PlayedCardEntry[] = [
@@ -914,6 +937,9 @@ export const TashTable: React.FC<TashTableProps> = ({
       setLocalSweep(null);
       setLocalFlyingCard(null);
       setLocalBotPause(false);
+      setLocalDecider(null);
+      setLocalDeciderPrivacyOpen(false);
+      setLocalDealStep(0);
       setSeats(initialSeats);
       setTurnIndex(0);
       setCenterPile([]);
@@ -980,6 +1006,9 @@ export const TashTable: React.FC<TashTableProps> = ({
     setLocalFlyingCard(null);
     setLocalBotPause(false);
     setLocalMemory(null);
+    setLocalDecider(null);
+    setLocalDeciderPrivacyOpen(false);
+    setLocalDealStep(0);
     setSeats(initialSeats);
     setTurnIndex(0);
     setCenterPile([]);
@@ -991,9 +1020,162 @@ export const TashTable: React.FC<TashTableProps> = ({
     setLocalStatus('playing');
   };
 
+  const handleLocalMixupDeck = useCallback(
+    (seatIdx: number) => {
+      if (localStatus !== 'playing' || ruleMode !== 'classic' || localDecider || localBotPause) {
+        return;
+      }
+      const seat = seats[seatIdx];
+      if (!seat || seat.isBot || seat.deck.length <= 1) return;
+
+      const nextSeats = seats.map((s, idx) =>
+        idx === seatIdx ? { ...s, deck: shuffleArray(s.deck) } : s,
+      );
+      soundEngine.playCardSlap();
+      setSeats(nextSeats);
+      setLocalMixupFlashId(seat.id);
+      window.setTimeout(() => {
+        setLocalMixupFlashId((prev) => (prev === seat.id ? null : prev));
+      }, 900);
+      setBanner({
+        type: 'info',
+        text: `${seat.name} mixed up their ${seat.deck.length} cards!`,
+      });
+    },
+    [localStatus, ruleMode, localDecider, localBotPause, seats],
+  );
+
+  const handleLocalDeciderPick = useCallback(
+    (targetUid: string) => {
+      setLocalDecider((prev) => {
+        if (!prev || prev.phase !== 'choose_card') return prev;
+        const picked = prev.stack.find((c) => c.uid === targetUid);
+        if (!picked) return prev;
+        const dupCount = prev.stack.filter((c) => c.brand === picked.brand).length;
+        soundEngine.playCardSlap();
+        setLocalDeciderPrivacyOpen(false);
+        setBanner({
+          type: 'info',
+          text: `${prev.chooserName} picked ${BRAND_MAP[picked.brand]?.name}${dupCount > 1 ? ' (marked ★)' : ''}. ${prev.holderName} hides it now!`,
+        });
+        return {
+          ...prev,
+          phase: 'arrange',
+          stack: prev.stack.map((c) => ({ ...c, isTarget: c.uid === targetUid })),
+          targetUid: picked.uid,
+          targetBrand: picked.brand,
+          hasDuplicateBrand: dupCount > 1,
+        };
+      });
+    },
+    [],
+  );
+
+  const handleLocalDeciderShuffle = useCallback(() => {
+    soundEngine.playCardSlap();
+    setLocalDecider((prev) => {
+      if (!prev || prev.phase !== 'arrange') return prev;
+      return { ...prev, stack: shuffleArray(prev.stack) };
+    });
+  }, []);
+
+  const handleLocalDeciderMove = useCallback((insertIndex: number) => {
+    setLocalDecider((prev) => {
+      if (!prev || prev.phase !== 'arrange' || !prev.targetUid) return prev;
+      const curIdx = prev.stack.findIndex((c) => c.uid === prev.targetUid || c.isTarget);
+      if (curIdx < 0) return prev;
+      const clamped = Math.max(0, Math.min(prev.stack.length - 1, Math.floor(insertIndex)));
+      if (curIdx === clamped) return prev;
+      const nextStack = [...prev.stack];
+      const [moved] = nextStack.splice(curIdx, 1);
+      nextStack.splice(clamped, 0, moved);
+      return { ...prev, stack: nextStack };
+    });
+  }, []);
+
+  const handleLocalDeciderConfirmHide = useCallback(() => {
+    soundEngine.playCardSlap();
+    setLocalDecider((prev) => {
+      if (!prev || prev.phase !== 'arrange' || !prev.targetUid) return prev;
+      setBanner({
+        type: 'info',
+        text: `Hidden! ${prev.chooserName}, choose Tera or Mera side to start dealing!`,
+      });
+      return { ...prev, phase: 'choose_starter' };
+    });
+  }, []);
+
+  const handleLocalDeciderChooseStarter = useCallback((starterSide: 'chooser' | 'holder') => {
+    soundEngine.playCardSlap();
+    setLocalDealStep(0);
+    setLocalDecider((prev) => {
+      if (!prev || prev.phase !== 'choose_starter') return prev;
+      const targetIdx = prev.stack.findIndex((c) => c.uid === prev.targetUid || c.isTarget);
+      if (targetIdx < 0) return prev;
+      const winningSide: 'chooser' | 'holder' =
+        targetIdx % 2 === 0 ? starterSide : starterSide === 'chooser' ? 'holder' : 'chooser';
+      const winnerId = winningSide === 'holder' ? prev.holderId : prev.chooserId;
+      const winnerName = winningSide === 'holder' ? prev.holderName : prev.chooserName;
+      setBanner({
+        type: 'info',
+        text: `${prev.chooserName} called ${starterSide === 'chooser' ? `${prev.chooserName} (Mera)` : `${prev.holderName} (Tera)`} first — Dealing Tera-Mera!`,
+      });
+      return {
+        ...prev,
+        phase: 'dealing',
+        starterSide,
+        winnerId,
+        winnerName,
+      };
+    });
+  }, []);
+
+  const handleLocalDeciderComplete = useCallback(() => {
+    if (!localDecider || localDecider.phase !== 'dealing' || !localDecider.starterSide) return;
+    const targetIdx = localDecider.stack.findIndex(
+      (c) => c.uid === localDecider.targetUid || c.isTarget,
+    );
+    if (targetIdx < 0) return;
+    const winningSide: 'chooser' | 'holder' =
+      targetIdx % 2 === 0
+        ? localDecider.starterSide
+        : localDecider.starterSide === 'chooser'
+          ? 'holder'
+          : 'chooser';
+    const winUid = winningSide === 'holder' ? localDecider.holderId : localDecider.chooserId;
+    const nextSeats = seats.map((s) =>
+      s.id === winUid ? { ...s, deck: [...s.deck, ...localDecider.stack.map((c) => c.brand)] } : s,
+    );
+    const winSeat = nextSeats.find((s) => s.id === winUid);
+    if (!winSeat) return;
+
+    if (winUid === playerId) {
+      biggestLootThisMatchRef.current = Math.max(
+        biggestLootThisMatchRef.current,
+        localDecider.stack.length,
+      );
+    }
+
+    soundEngine.playVictoryFanfare();
+    setSeats(nextSeats);
+    const mySeat = nextSeats.find((s) => s.id === playerId);
+    if (mySeat) {
+      onSyncRef.current(deckToInventory(mySeat.deck));
+    }
+    setLocalDecider(null);
+    setLocalWinner({ id: winSeat.id, name: winSeat.name });
+    setLocalStatus('finished');
+    setBanner({
+      type: 'win',
+      text: `Tera-Mera Win! Chosen card landed on ${winSeat.name}'s side — won all ${localDecider.stack.length} cards!`,
+    });
+  }, [localDecider, seats, playerId]);
+
   const executeLocalPlay = useCallback(
     (seatIdx: number) => {
-      if (localStatus !== 'playing' || ruleMode !== 'classic' || localBotPause) return;
+      if (localStatus !== 'playing' || ruleMode !== 'classic' || localBotPause || localDecider) {
+        return;
+      }
       if (seatIdx !== turnIndex) return;
 
       const actor = seats[seatIdx];
@@ -1072,17 +1254,54 @@ export const TashTable: React.FC<TashTableProps> = ({
         triggerLocalFly(entry.uid, throwSide);
         setLocalMatchReveal(null);
         const alive = nextSeats.filter((s) => s.deck.length > 0);
-        if (alive.length === 1) {
-          const champ = alive[0];
-          champ.deck.push(...updatedPile.map((c) => c.brand));
-          setCenterPile([]);
-          soundEngine.playVictoryFanfare();
-          setLocalWinner({ id: champ.id, name: champ.name });
-          setLocalStatus('finished');
-          setBanner({
-            type: 'win',
-            text: `${champ.name} won the match with ${champ.deck.length} cards!`,
-          });
+        if (alive.length === 0) {
+          if (updatedPile.length >= 2) {
+            let chooser: LocalSeat | undefined;
+            for (let i = updatedPile.length - 2; i >= 0; i--) {
+              const cand = nextSeats.find((s) => s.id === updatedPile[i].playedById);
+              if (cand && cand.id !== activeActor.id) {
+                chooser = cand;
+                break;
+              }
+            }
+            if (!chooser) {
+              chooser = nextSeats.find((s) => s.id !== activeActor.id) || activeActor;
+            }
+            const deciderStack: DeciderCard[] = updatedPile.map((c) => ({
+              uid: c.uid,
+              brand: c.brand,
+              isTarget: false,
+            }));
+            setCenterPile([]);
+            setLocalDeciderPrivacyOpen(false);
+            setLocalDealStep(0);
+            setLocalDecider({
+              phase: 'choose_card',
+              holderId: activeActor.id,
+              holderName: activeActor.name,
+              chooserId: chooser.id,
+              chooserName: chooser.name,
+              stack: deciderStack,
+              targetUid: null,
+              targetBrand: null,
+              hasDuplicateBrand: false,
+              starterSide: null,
+              winnerId: null,
+              winnerName: null,
+            });
+            setBanner({
+              type: 'info',
+              text: `All cards finished! ${activeActor.name} collected all ${deciderStack.length} cards — ${chooser.name} picks 1 card for Tera-Mera!`,
+            });
+          } else {
+            setCenterPile([]);
+            setLocalWinner({ id: 'draw', name: 'Draw' });
+            setLocalStatus('finished');
+            setBanner({
+              type: 'win',
+              text: 'All players ran out of cards — Match Draw!',
+            });
+          }
         } else {
           setCenterPile(updatedPile);
           setBanner({
@@ -1110,6 +1329,7 @@ export const TashTable: React.FC<TashTableProps> = ({
       seats,
       localStatus,
       localBotPause,
+      localDecider,
       turnIndex,
       centerPile,
       ruleMode,
@@ -1309,18 +1529,158 @@ export const TashTable: React.FC<TashTableProps> = ({
       category !== 'bots' ||
       localStatus !== 'playing' ||
       ruleMode !== 'classic' ||
-      localBotPause
+      localBotPause ||
+      localDecider
     ) {
       return;
     }
     const active = seats[turnIndex];
     if (!active || !active.isBot) return;
 
+    const soloPlay = seats.filter((s) => s.deck.length > 0).length <= 1;
     const timer = window.setTimeout(() => {
       executeLocalPlay(turnIndex);
-    }, 650);
+    }, soloPlay ? 360 : 650);
     return () => window.clearTimeout(timer);
-  }, [category, localStatus, ruleMode, localBotPause, seats, turnIndex, executeLocalPlay]);
+  }, [category, localStatus, ruleMode, localBotPause, localDecider, seats, turnIndex, executeLocalPlay]);
+
+  // Bot AI for Tera-Mera Decider
+  useEffect(() => {
+    if (category !== 'bots' || localStatus !== 'playing' || !localDecider) return;
+
+    if (localDecider.phase === 'choose_card') {
+      const chooser = seats.find((s) => s.id === localDecider.chooserId);
+      if (!chooser?.isBot) return;
+      const counts = new Map<MatchboxBrandId, number>();
+      for (const c of localDecider.stack) {
+        counts.set(c.brand, (counts.get(c.brand) || 0) + 1);
+      }
+      const uniqueCards = localDecider.stack.filter((c) => counts.get(c.brand) === 1);
+      const pool = uniqueCards.length > 0 ? uniqueCards : localDecider.stack;
+      const picked = pool[Math.floor(Math.random() * pool.length)];
+      if (!picked) return;
+      const timer = window.setTimeout(() => {
+        handleLocalDeciderPick(picked.uid);
+      }, 950);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (localDecider.phase === 'arrange') {
+      const holder = seats.find((s) => s.id === localDecider.holderId);
+      if (!holder?.isBot) return;
+      const timer = window.setTimeout(() => {
+        handleLocalDeciderShuffle();
+        handleLocalDeciderConfirmHide();
+      }, 1150);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (localDecider.phase === 'choose_starter') {
+      const chooser = seats.find((s) => s.id === localDecider.chooserId);
+      if (!chooser?.isBot) return;
+      const side: 'chooser' | 'holder' = Math.random() < 0.5 ? 'chooser' : 'holder';
+      const timer = window.setTimeout(() => {
+        handleLocalDeciderChooseStarter(side);
+      }, 950);
+      return () => window.clearTimeout(timer);
+    }
+  }, [
+    category,
+    localStatus,
+    localDecider,
+    seats,
+    handleLocalDeciderPick,
+    handleLocalDeciderShuffle,
+    handleLocalDeciderConfirmHide,
+    handleLocalDeciderChooseStarter,
+  ]);
+
+  // Animated card-by-card Tera-Mera deal (Local / Bot)
+  useEffect(() => {
+    if (category === 'online' || localStatus !== 'playing' || localDecider?.phase !== 'dealing') {
+      return;
+    }
+    const targetIdx = localDecider.stack.findIndex(
+      (c) => c.uid === localDecider.targetUid || c.isTarget,
+    );
+    if (targetIdx < 0) return;
+
+    if (localDealStep > targetIdx) {
+      const doneTimer = window.setTimeout(() => {
+        handleLocalDeciderComplete();
+      }, 1350);
+      return () => window.clearTimeout(doneTimer);
+    }
+
+    const stepMs = Math.max(240, Math.min(540, Math.floor(6000 / Math.max(1, targetIdx + 1))));
+    const timer = window.setTimeout(() => {
+      const nextStep = localDealStep + 1;
+      if (nextStep > targetIdx) {
+        soundEngine.playMatchSweep();
+      } else {
+        soundEngine.playCardSlap();
+      }
+      setLocalDealStep(nextStep);
+    }, stepMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    category,
+    localStatus,
+    localDecider,
+    localDealStep,
+    handleLocalDeciderComplete,
+  ]);
+
+  // Animated card-by-card Tera-Mera deal (Online)
+  const onlineDeciderPhase = onlineRoom?.deciderState?.phase;
+  const onlineDeciderStackLen = onlineRoom?.deciderState?.stack.length || 0;
+  useEffect(() => {
+    if (onlineDeciderPhase === 'choose_starter') {
+      setOnlineDealStep(0);
+    }
+  }, [onlineDeciderPhase, onlineDeciderStackLen]);
+
+  useEffect(() => {
+    if (
+      category !== 'online' ||
+      !onlineRoom ||
+      onlineRoom.status !== 'playing' ||
+      onlineRoom.deciderState?.phase !== 'dealing'
+    ) {
+      return;
+    }
+    const ds = onlineRoom.deciderState;
+    const targetIdx = ds.stack.findIndex((c) => c.uid === ds.targetUid || c.isTarget);
+    if (targetIdx < 0) return;
+
+    if (onlineDealStep > targetIdx) {
+      if (onlineRoom.hostId === playerId && uid) {
+        const doneTimer = window.setTimeout(() => {
+          void resolveOnlineDecider(onlineRoom.code, uid).catch(() => undefined);
+        }, 1450);
+        return () => window.clearTimeout(doneTimer);
+      }
+      return;
+    }
+
+    const stepMs = Math.max(240, Math.min(540, Math.floor(6000 / Math.max(1, targetIdx + 1))));
+    const timer = window.setTimeout(() => {
+      const nextStep = onlineDealStep + 1;
+      if (nextStep > targetIdx) {
+        soundEngine.playMatchSweep();
+      } else {
+        soundEngine.playCardSlap();
+      }
+      setOnlineDealStep(nextStep);
+    }, stepMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    category,
+    onlineRoom,
+    onlineDealStep,
+    playerId,
+    uid,
+  ]);
 
   // Bot AI (Memory Guess: ask or guess)
   useEffect(() => {
@@ -1429,7 +1789,7 @@ export const TashTable: React.FC<TashTableProps> = ({
       return (
         <span
           className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-            darkBg ? 'bg-[#0F4A33]/80 text-[#A7F3D0]' : 'bg-[#ECFDF5] text-[#0F4A33]'
+            darkBg ? 'bg-[#12422E] text-[#A7F3D0]' : 'bg-[#12422E] text-[#A7F3D0]'
           }`}
         >
           <UserCheck className="w-3 h-3" />
@@ -1451,7 +1811,7 @@ export const TashTable: React.FC<TashTableProps> = ({
               setFriendActionBusy(null);
             }
           }}
-          className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-md bg-[#F59E0B] text-[#14181F] cursor-pointer"
+          className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-md bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] cursor-pointer transition-colors"
         >
           <Check className="w-3 h-3" />
           <span>Accept Friend</span>
@@ -1463,7 +1823,7 @@ export const TashTable: React.FC<TashTableProps> = ({
       return (
         <span
           className={`text-[11px] font-medium px-2 py-0.5 rounded-md ${
-            darkBg ? 'bg-white/10 text-white/75' : 'bg-[#F6F4EE] text-[#5A6270]'
+            darkBg ? 'bg-white/10 text-[#A1B0A8]' : 'bg-[#162620] text-[#A1B0A8]'
           }`}
         >
           Requested
@@ -1483,13 +1843,13 @@ export const TashTable: React.FC<TashTableProps> = ({
             setFriendActionBusy(null);
           }
         }}
-        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border transition-colors cursor-pointer ${
+        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
           darkBg
-            ? 'bg-white/10 hover:bg-white/20 border-white/20 text-[#FDE68A]'
-            : 'bg-white hover:bg-[#F6F4EE] border-[#E4DFD3] text-[#14181F]'
+            ? 'bg-[#0D1814]/70 hover:bg-[#162620] border-[#2C453B] text-[#FDE68A]'
+            : 'bg-[#162620] hover:bg-[#1E332B] border-[#2C453B] text-[#F7F2E7]'
         }`}
       >
-        <UserPlus className="w-3 h-3" />
+        <UserPlus className="w-3 h-3 text-[#F59E0B]" />
         <span>Add Friend</span>
       </button>
     );
@@ -1499,7 +1859,7 @@ export const TashTable: React.FC<TashTableProps> = ({
     const brandInfo = BRAND_MAP[reveal.brand] || BRAND_MAP.nandi_red;
     return (
       <div className="flex flex-col items-center justify-center gap-3 animate-match-flash">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F59E0B] text-[#14181F] text-xs font-extrabold shadow-lg">
+        <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-lg">
           <Sparkles className="w-3.5 h-3.5" />
           <span>
             {reveal.wonGame
@@ -1511,7 +1871,7 @@ export const TashTable: React.FC<TashTableProps> = ({
         <div className="flex items-center justify-center gap-3 sm:gap-5">
           <div className="flex flex-col items-center gap-1.5">
             <MatchboxCard brand={reveal.brand} size="md" highlighted />
-            <span className="text-[11px] font-semibold text-white/85 bg-black/45 px-2 py-0.5 rounded max-w-[100px] truncate">
+            <span className="text-[11px] font-semibold text-[#F7F2E7] bg-[#0A1310]/85 border border-[#243930] px-2 py-0.5 rounded max-w-[100px] truncate">
               {reveal.previousCardByName || 'Pile Top'}
             </span>
           </div>
@@ -1520,7 +1880,7 @@ export const TashTable: React.FC<TashTableProps> = ({
 
           <div className="flex flex-col items-center gap-1.5">
             <MatchboxCard brand={reveal.brand} size="md" highlighted />
-            <span className="text-[11px] font-bold text-[#FDE68A] bg-black/55 border border-[#F59E0B]/50 px-2 py-0.5 rounded max-w-[110px] truncate">
+            <span className="text-[11px] font-bold text-[#FDE68A] bg-[#0A1310]/90 border border-[#F59E0B]/50 px-2 py-0.5 rounded max-w-[110px] truncate">
               {reveal.matchedByName}
             </span>
           </div>
@@ -1582,7 +1942,7 @@ export const TashTable: React.FC<TashTableProps> = ({
     return (
       <div className="space-y-4">
         {/* Phase Instruction & Controls */}
-        <div className="bg-black/35 border border-white/15 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[#0B1712]/80 border border-[#2C453B] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-sm">
             {ms.phase === 'reveal' ? (
               <Eye className="w-4 h-4 text-[#FDE68A] shrink-0" />
@@ -1602,8 +1962,8 @@ export const TashTable: React.FC<TashTableProps> = ({
               ) : ms.phase === 'ask' ? (
                 <span>
                   <span className="font-bold text-[#FDE68A]">{asker?.name}</span> asks{' '}
-                  <span className="font-bold text-white">{guesser?.name}</span>:{' '}
-                  <span className="text-white/85">
+                  <span className="font-bold text-[#F7F2E7]">{guesser?.name}</span>:{' '}
+                  <span className="text-[#CBD5CF]">
                     {iAmAsker ? 'Tap any face-down card on the board!' : 'Choosing a card...'}
                   </span>
                 </span>
@@ -1611,7 +1971,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                 <span>
                   <span className="font-bold text-[#FDE68A]">{guesser?.name}</span>: Card #
                   {(ms.selectedCardIdx ?? 0) + 1} kaunsa card hai?{' '}
-                  <span className="text-white/85">
+                  <span className="text-[#CBD5CF]">
                     {iAmGuesser ? 'Pick the matching card below!' : 'Waiting for answer...'}
                   </span>
                 </span>
@@ -1625,15 +1985,15 @@ export const TashTable: React.FC<TashTableProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-mono-num text-white/75">
+          <div className="flex items-center gap-2.5 text-xs">
+            <span className="font-mono-num text-[#A1B0A8]">
               Left: {remainingCount}/{ms.board.length}
             </span>
             {status === 'playing' && ms.phase === 'reveal' && canControlHide && (
               <button
                 type="button"
                 onClick={onHide}
-                className="px-3 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#d97706] text-[#14181F] font-bold flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <EyeOff className="w-3.5 h-3.5" />
                 <span>Flip Now</span>
@@ -1643,7 +2003,7 @@ export const TashTable: React.FC<TashTableProps> = ({
               <button
                 type="button"
                 onClick={onNext}
-                className="px-3 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#d97706] text-[#14181F] font-bold cursor-pointer"
+                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] font-bold cursor-pointer transition-colors"
               >
                 Next Turn
               </button>
@@ -1669,12 +2029,12 @@ export const TashTable: React.FC<TashTableProps> = ({
               return (
                 <div
                   key={card.idx}
-                  className="w-full aspect-[5/7] rounded-md border border-white/10 bg-black/25 flex flex-col items-center justify-center p-1 text-center select-none"
+                  className="w-full aspect-[5/7] rounded-md border border-[#243930] bg-[#0B1712]/55 flex flex-col items-center justify-center p-1 text-center select-none"
                 >
-                  <span className="text-[9px] font-bold text-[#FDE68A]/80 truncate max-w-full">
+                  <span className="text-[9px] font-bold text-[#FDE68A]/85 truncate max-w-full">
                     {nameOf(card.claimedById)}
                   </span>
-                  <span className="text-[8px] text-white/45 font-mono-num">
+                  <span className="text-[8px] text-[#6E8077] font-mono-num">
                     #{card.idx + 1}
                   </span>
                 </div>
@@ -1699,18 +2059,18 @@ export const TashTable: React.FC<TashTableProps> = ({
                 />
 
                 {ms.phase === 'guess' && isSelected && (
-                  <div className="absolute inset-0 bg-[#14181F]/55 rounded-md flex flex-col items-center justify-center pointer-events-none">
+                  <div className="absolute inset-0 bg-[#0A1310]/60 rounded-md flex flex-col items-center justify-center pointer-events-none">
                     <span className="text-xl font-display font-extrabold text-[#F59E0B] drop-shadow">
                       ?
                     </span>
-                    <span className="text-[9px] font-mono-num font-bold text-white">
+                    <span className="text-[9px] font-mono-num font-bold text-[#F7F2E7]">
                       #{card.idx + 1}
                     </span>
                   </div>
                 )}
 
                 {isJustWon && card.claimedById && (
-                  <div className="absolute bottom-1 inset-x-1 bg-[#14181F]/85 text-[#FDE68A] text-[9px] font-bold text-center rounded px-1 py-0.5 truncate pointer-events-none">
+                  <div className="absolute bottom-1 inset-x-1 bg-[#0A1310]/90 text-[#FDE68A] text-[9px] font-bold text-center rounded px-1 py-0.5 truncate pointer-events-none">
                     +1 {nameOf(card.claimedById)}
                   </div>
                 )}
@@ -1721,7 +2081,7 @@ export const TashTable: React.FC<TashTableProps> = ({
 
         {/* Brand Guesser Picker Tray */}
         {status === 'playing' && ms.phase === 'guess' && (
-          <div className="bg-black/40 border border-[#F59E0B]/50 rounded-xl p-3 sm:p-4 space-y-2.5">
+          <div className="bg-[#0B1712]/85 border border-[#F59E0B]/45 rounded-xl p-3.5 sm:p-4 space-y-2.5">
             <div className="text-xs font-bold text-[#FDE68A] flex items-center justify-between gap-2">
               <span>
                 {iAmGuesser
@@ -1740,14 +2100,14 @@ export const TashTable: React.FC<TashTableProps> = ({
                     key={b.id}
                     type="button"
                     onClick={() => onGuess(b.id)}
-                    className="bg-black/45 hover:bg-[#F59E0B]/25 border border-white/15 hover:border-[#F59E0B] rounded-lg p-1.5 flex flex-col items-center gap-1 transition-colors cursor-pointer"
+                    className="bg-[#111E19] hover:bg-[#1E332B] border border-[#243930] hover:border-[#F59E0B] rounded-lg p-1.5 flex flex-col items-center gap-1 transition-colors cursor-pointer"
                   >
                     <img
                       src={b.image}
                       alt={b.name}
                       className="w-9 h-12 object-contain rounded-xs"
                     />
-                    <span className="text-[10px] font-semibold text-white text-center leading-tight line-clamp-1">
+                    <span className="text-[10px] font-semibold text-[#F7F2E7] text-center leading-tight line-clamp-1">
                       {b.name}
                     </span>
                   </button>
@@ -1756,6 +2116,442 @@ export const TashTable: React.FC<TashTableProps> = ({
             )}
           </div>
         )}
+      </div>
+    );
+  };
+
+  const renderDeciderBoard = (params: {
+    ds: DeciderGameState;
+    isOnline: boolean;
+    canActAsChooser: boolean;
+    canActAsHolder: boolean;
+    isPassAndPlay: boolean;
+    dealStep: number;
+    onPickCard: (cardUid: string) => void;
+    onShuffleStack: () => void;
+    onMoveTarget: (insertIndex: number) => void;
+    onConfirmHide: () => void;
+    onChooseStarter: (side: 'chooser' | 'holder') => void;
+    onCompleteResolve?: () => void;
+  }) => {
+    const {
+      ds,
+      canActAsChooser,
+      canActAsHolder,
+      isPassAndPlay,
+      dealStep,
+      onPickCard,
+      onShuffleStack,
+      onMoveTarget,
+      onConfirmHide,
+      onChooseStarter,
+      onCompleteResolve,
+    } = params;
+
+    const brandCounts = new Map<MatchboxBrandId, number>();
+    for (const c of ds.stack) {
+      brandCounts.set(c.brand, (brandCounts.get(c.brand) || 0) + 1);
+    }
+    const uniqueCount = ds.stack.filter((c) => brandCounts.get(c.brand) === 1).length;
+    const targetIdx = ds.stack.findIndex((c) => c.uid === ds.targetUid || c.isTarget);
+    const targetBrandInfo = ds.targetBrand ? BRAND_MAP[ds.targetBrand] : null;
+
+    if (ds.phase === 'choose_card') {
+      return (
+        <div className="bg-[#0B1712]/85 border border-[#F59E0B]/45 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-display font-bold text-[#FDE68A]">
+                End-of-Deck Tera-Mera · Step 1: Choose 1 Card
+              </div>
+              <p className="text-xs text-[#CBD5CF] mt-0.5">
+                {canActAsChooser
+                  ? `${ds.chooserName}: Pick 1 card from ${ds.holderName}'s ${ds.stack.length}-card gaddi. Prefer a Unique card (or duplicate copies get a ★ temporary mark).`
+                  : `Waiting for ${ds.chooserName} to choose 1 card from ${ds.holderName}'s stack...`}
+              </p>
+            </div>
+            <span className="text-[11px] font-mono-num bg-[#162620] border border-[#243930] px-2.5 py-1 rounded-lg text-[#34D399]">
+              {uniqueCount} Unique · {ds.stack.length} Total
+            </span>
+          </div>
+
+          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2 max-h-72 overflow-y-auto pr-1">
+            {ds.stack.map((card) => {
+              const copies = brandCounts.get(card.brand) || 1;
+              const isUnique = copies === 1;
+              return (
+                <button
+                  key={card.uid}
+                  type="button"
+                  disabled={!canActAsChooser}
+                  onClick={() => onPickCard(card.uid)}
+                  className={`relative rounded-lg p-1 flex flex-col items-center gap-1 border transition-transform ${
+                    canActAsChooser
+                      ? isUnique
+                        ? 'bg-[#122B22] border-[#34D399]/65 hover:border-[#F59E0B] hover:-translate-y-0.5 cursor-pointer'
+                        : 'bg-[#111E19] border-[#243930] hover:border-[#F59E0B] hover:-translate-y-0.5 cursor-pointer'
+                      : 'bg-[#111E19]/75 border-[#243930] opacity-85 cursor-default'
+                  }`}
+                >
+                  <MatchboxCard brand={card.brand} size="xs" />
+                  <span
+                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                      isUnique
+                        ? 'bg-[#12422E] text-[#A7F3D0]'
+                        : 'bg-[#2C2415] text-[#FDE68A]'
+                    }`}
+                  >
+                    {isUnique ? 'Unique' : `×${copies}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (ds.phase === 'arrange') {
+      if (!canActAsHolder) {
+        return (
+          <div className="bg-[#0B1712]/85 border border-[#F59E0B]/45 rounded-2xl p-6 text-center space-y-4">
+            <div className="text-sm font-display font-bold text-[#FDE68A]">
+              {ds.holderName} is Mixing &amp; Hiding Your Card...
+            </div>
+            <div className="flex items-center justify-center gap-2 flex-wrap max-w-md mx-auto">
+              {ds.stack.slice(0, 12).map((c) => (
+                <MatchboxCard key={c.uid} brand={c.brand} faceDown size="xs" />
+              ))}
+              {ds.stack.length > 12 && (
+                <span className="text-xs font-mono-num text-[#FDE68A] font-bold">
+                  +{ds.stack.length - 12} more
+                </span>
+              )}
+            </div>
+            {targetBrandInfo && (
+              <p className="text-xs text-[#CBD5CF]">
+                Your chosen card: <span className="font-bold text-[#FDE68A]">{targetBrandInfo.name}</span>
+                {ds.hasDuplicateBrand ? ' (★ Marked so duplicates cannot confuse you!)' : ''}
+              </p>
+            )}
+          </div>
+        );
+      }
+
+      if (isPassAndPlay && !localDeciderPrivacyOpen) {
+        return (
+          <div className="bg-[#0B1712]/90 border border-[#F59E0B]/60 rounded-2xl p-6 text-center space-y-4 max-w-md mx-auto">
+            <div className="w-11 h-11 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/45 flex items-center justify-center mx-auto">
+              <Lock className="w-5 h-5 text-[#F59E0B]" />
+            </div>
+            <div>
+              <div className="text-base font-display font-bold text-[#FDE68A]">
+                Pass Screen to {ds.holderName}
+              </div>
+              <p className="text-xs text-[#CBD5CF] mt-1">
+                Ask {ds.chooserName} to look away while {ds.holderName} hides the chosen card inside the {ds.stack.length}-card gaddi.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLocalDeciderPrivacyOpen(true)}
+              className="min-h-[44px] w-full rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] font-display font-bold text-sm cursor-pointer transition-colors"
+            >
+              I&apos;m {ds.holderName} — Show My Stack
+            </button>
+          </div>
+        );
+      }
+
+      const midIdx = Math.floor((ds.stack.length - 1) / 2);
+
+      return (
+        <div className="bg-[#0B1712]/88 border border-[#F59E0B]/50 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              {ds.targetBrand && (
+                <div className="relative">
+                  <MatchboxCard brand={ds.targetBrand} size="xs" highlighted />
+                  <span className="absolute -top-1.5 -right-1.5 px-1 py-0.5 rounded bg-[#F59E0B] text-[#0A1310] text-[8px] font-extrabold flex items-center gap-0.5">
+                    <Star className="w-2.5 h-2.5 fill-current" />
+                  </span>
+                </div>
+              )}
+              <div>
+                <div className="text-sm font-display font-bold text-[#FDE68A]">
+                  {ds.holderName}: Mixup or Custom Hide
+                </div>
+                <p className="text-xs text-[#CBD5CF]">
+                  Target: <span className="font-semibold text-[#F7F2E7]">{targetBrandInfo?.name}</span>
+                  {ds.hasDuplicateBrand && ' (★ Marked copy)'} · Position{' '}
+                  <span className="font-mono-num font-bold text-[#F59E0B]">
+                    #{targetIdx + 1}/{ds.stack.length}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onShuffleStack}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#F59E0B]/50 text-xs font-bold text-[#FDE68A] flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-[#F59E0B]" />
+              <span>Mixup All</span>
+            </button>
+          </div>
+
+          {/* Custom Hide Position Controls */}
+          <div className="bg-[#111E19] border border-[#243930] rounded-xl p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#CBD5CF]">Custom Hide Slot (#1 = Top card dealt first):</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onMoveTarget(0)}
+                  className="px-2.5 py-1 rounded-md bg-[#162620] hover:bg-[#1E332B] border border-[#243930] text-[11px] font-semibold text-[#F7F2E7] cursor-pointer"
+                >
+                  Top (#1)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMoveTarget(midIdx)}
+                  className="px-2.5 py-1 rounded-md bg-[#162620] hover:bg-[#1E332B] border border-[#243930] text-[11px] font-semibold text-[#F7F2E7] cursor-pointer"
+                >
+                  Middle (#{midIdx + 1})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMoveTarget(ds.stack.length - 1)}
+                  className="px-2.5 py-1 rounded-md bg-[#162620] hover:bg-[#1E332B] border border-[#243930] text-[11px] font-semibold text-[#F7F2E7] cursor-pointer"
+                >
+                  Bottom (#{ds.stack.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={targetIdx <= 0}
+                  onClick={() => onMoveTarget(targetIdx - 1)}
+                  className="p-1.5 rounded-md bg-[#162620] border border-[#243930] disabled:opacity-40 text-[#FDE68A] cursor-pointer"
+                  aria-label="Move Target Earlier"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={targetIdx >= ds.stack.length - 1}
+                  onClick={() => onMoveTarget(targetIdx + 1)}
+                  className="p-1.5 rounded-md bg-[#162620] border border-[#243930] disabled:opacity-40 text-[#FDE68A] cursor-pointer"
+                  aria-label="Move Target Later"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {ds.stack.length > 2 && (
+              <input
+                type="range"
+                min={0}
+                max={ds.stack.length - 1}
+                value={Math.max(0, targetIdx)}
+                onChange={(e) => onMoveTarget(Number(e.target.value))}
+                className="w-full accent-[#F59E0B]"
+                aria-label="Custom hide card position"
+              />
+            )}
+          </div>
+
+          {/* Clickable Stack Grid for direct slot placement */}
+          <div className="grid grid-cols-5 sm:grid-cols-7 md:grid-cols-9 gap-1.5 max-h-52 overflow-y-auto pr-1">
+            {ds.stack.map((card, idx) => (
+              <button
+                key={card.uid}
+                type="button"
+                onClick={() => onMoveTarget(idx)}
+                className={`relative rounded-md p-0.5 flex flex-col items-center gap-0.5 border transition-colors cursor-pointer ${
+                  card.isTarget
+                    ? 'bg-[#F59E0B]/20 border-[#F59E0B] ring-1 ring-[#F59E0B]'
+                    : 'bg-[#111E19] border-[#243930] hover:border-[#F59E0B]/60'
+                }`}
+              >
+                <MatchboxCard brand={card.brand} size="xs" highlighted={card.isTarget} />
+                {card.isTarget && (
+                  <span className="absolute -top-1 right-0 px-1 rounded bg-[#F59E0B] text-[#0A1310] text-[8px] font-extrabold leading-tight flex items-center gap-0.5 shadow">
+                    ★
+                  </span>
+                )}
+                <span className="text-[9px] font-mono-num text-[#CBD5CF]">#{idx + 1}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onConfirmHide}
+            className="min-h-[46px] w-full rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white font-display font-bold text-sm cursor-pointer transition-colors shadow-lg"
+          >
+            Confirm Hide &amp; Ask {ds.chooserName} (Tera / Mera)
+          </button>
+        </div>
+      );
+    }
+
+    if (ds.phase === 'choose_starter') {
+      return (
+        <div className="bg-[#0B1712]/88 border border-[#F59E0B]/55 rounded-2xl p-5 space-y-4 text-center">
+          <div>
+            <div className="text-base font-display font-bold text-[#FDE68A]">
+              Step 3 · Kiski Side Se Shuru Karu? (Tera / Mera)
+            </div>
+            <p className="text-xs text-[#CBD5CF] mt-1">
+              {canActAsChooser
+                ? `${ds.chooserName}: Cards are hidden face-down! Pick whose side receives the FIRST card. Wherever your chosen card lands wins all ${ds.stack.length} cards!`
+                : `Waiting for ${ds.chooserName} to choose Tera (${ds.holderName}) or Mera (${ds.chooserName}) first...`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-xl mx-auto py-1">
+            {ds.stack.slice(0, 14).map((c, idx) => (
+              <div key={c.uid} className="flex flex-col items-center gap-0.5">
+                <MatchboxCard brand={c.brand} faceDown size="xs" />
+                <span className="text-[9px] font-mono-num text-[#A1B0A8]">#{idx + 1}</span>
+              </div>
+            ))}
+            {ds.stack.length > 14 && (
+              <span className="text-xs font-mono-num font-bold text-[#FDE68A] px-2">
+                +{ds.stack.length - 14} hidden
+              </span>
+            )}
+          </div>
+
+          {canActAsChooser && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg mx-auto">
+              <button
+                type="button"
+                onClick={() => onChooseStarter('chooser')}
+                className="min-h-[54px] px-4 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] font-display font-bold text-sm cursor-pointer transition-colors shadow-lg"
+              >
+                Mera ({ds.chooserName} First)
+              </button>
+              <button
+                type="button"
+                onClick={() => onChooseStarter('holder')}
+                className="min-h-[54px] px-4 py-3 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white font-display font-bold text-sm cursor-pointer transition-colors shadow-lg"
+              >
+                Tera ({ds.holderName} First)
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // Dealing & Resolved phase
+    const starter: 'chooser' | 'holder' = ds.starterSide || 'chooser';
+    const secondSide: 'chooser' | 'holder' = starter === 'chooser' ? 'holder' : 'chooser';
+    const shownCount =
+      ds.phase === 'resolved'
+        ? Math.max(targetIdx + 1, ds.stack.length)
+        : Math.min(ds.stack.length, dealStep);
+
+    const holderCards: { card: DeciderCard; order: number }[] = [];
+    const chooserCards: { card: DeciderCard; order: number }[] = [];
+    for (let i = 0; i < shownCount; i++) {
+      const side = i % 2 === 0 ? starter : secondSide;
+      if (side === 'holder') {
+        holderCards.push({ card: ds.stack[i], order: i + 1 });
+      } else {
+        chooserCards.push({ card: ds.stack[i], order: i + 1 });
+      }
+    }
+
+    const foundTarget = shownCount > targetIdx && targetIdx >= 0;
+    const lastCardSide =
+      shownCount > 0 ? ((shownCount - 1) % 2 === 0 ? starter : secondSide) : null;
+    const winningSide: 'chooser' | 'holder' | null = foundTarget
+      ? targetIdx % 2 === 0
+        ? starter
+        : secondSide
+      : null;
+
+    return (
+      <div className="bg-[#0B1712]/88 border border-[#F59E0B]/55 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-display font-bold text-[#FDE68A]">
+            {foundTarget
+              ? `${winningSide === 'holder' ? ds.holderName : ds.chooserName} Wins All ${ds.stack.length} Cards!`
+              : lastCardSide
+                ? `${lastCardSide === 'holder' ? `Tera (${ds.holderName})` : `Mera (${ds.chooserName})`} · Card #${shownCount}`
+                : 'Starting Tera-Mera Deal...'}
+          </div>
+          {foundTarget && ds.phase === 'dealing' && onCompleteResolve && (
+            <button
+              type="button"
+              onClick={onCompleteResolve}
+              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-xs font-extrabold cursor-pointer transition-colors"
+            >
+              Claim All {ds.stack.length} Cards
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Holder Side */}
+          <div
+            className={`rounded-xl p-3 border space-y-2 transition-colors ${
+              winningSide === 'holder'
+                ? 'bg-[#122B22] border-[#F59E0B] ring-1 ring-[#F59E0B]'
+                : lastCardSide === 'holder' && !foundTarget
+                  ? 'bg-[#14251F] border-[#F59E0B]/60'
+                  : 'bg-[#111E19] border-[#243930]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs font-bold">
+              <span className="text-[#FDE68A]">Tera · {ds.holderName}</span>
+              <span className="font-mono-num text-[#CBD5CF]">{holderCards.length} dealt</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 min-h-[60px]">
+              {holderCards.map(({ card, order }) => (
+                <div key={card.uid} className="relative flex flex-col items-center">
+                  <MatchboxCard brand={card.brand} size="xs" highlighted={card.isTarget} />
+                  {card.isTarget && (
+                    <span className="mt-0.5 px-1.5 py-0.5 rounded bg-[#F59E0B] text-[#0A1310] text-[8px] font-extrabold">
+                      ★ WIN #{order}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Chooser Side */}
+          <div
+            className={`rounded-xl p-3 border space-y-2 transition-colors ${
+              winningSide === 'chooser'
+                ? 'bg-[#122B22] border-[#F59E0B] ring-1 ring-[#F59E0B]'
+                : lastCardSide === 'chooser' && !foundTarget
+                  ? 'bg-[#14251F] border-[#F59E0B]/60'
+                  : 'bg-[#111E19] border-[#243930]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs font-bold">
+              <span className="text-[#FDE68A]">Mera · {ds.chooserName}</span>
+              <span className="font-mono-num text-[#CBD5CF]">{chooserCards.length} dealt</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 min-h-[60px]">
+              {chooserCards.map(({ card, order }) => (
+                <div key={card.uid} className="relative flex flex-col items-center">
+                  <MatchboxCard brand={card.brand} size="xs" highlighted={card.isTarget} />
+                  {card.isTarget && (
+                    <span className="mt-0.5 px-1.5 py-0.5 rounded bg-[#F59E0B] text-[#0A1310] text-[8px] font-extrabold">
+                      ★ WIN #{order}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     );
   };
@@ -1770,13 +2566,24 @@ export const TashTable: React.FC<TashTableProps> = ({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
       if (e.code === 'Space' || e.code === 'Enter') {
-        if (isOnlinePlaying && onlineRoom?.status === 'playing' && onlineRoom.ruleMode === 'classic' && uid) {
+        if (
+          isOnlinePlaying &&
+          onlineRoom?.status === 'playing' &&
+          onlineRoom.ruleMode === 'classic' &&
+          !onlineRoom.deciderState &&
+          uid
+        ) {
           const isMyTurn = onlineRoom.players[onlineRoom.currentTurnIndex]?.id === uid;
           if (isMyTurn) {
             e.preventDefault();
             handleOnlinePlayMove();
           }
-        } else if (!isOnlinePlaying && localStatus === 'playing' && ruleMode === 'classic') {
+        } else if (
+          !isOnlinePlaying &&
+          localStatus === 'playing' &&
+          ruleMode === 'classic' &&
+          !localDecider
+        ) {
           if (turnIndex === 0) {
             e.preventDefault();
             executeLocalPlay(0);
@@ -1793,6 +2600,7 @@ export const TashTable: React.FC<TashTableProps> = ({
     handleOnlinePlayMove,
     localStatus,
     ruleMode,
+    localDecider,
     turnIndex,
     executeLocalPlay,
   ]);
@@ -1801,44 +2609,49 @@ export const TashTable: React.FC<TashTableProps> = ({
     if (isOnlinePlaying) {
       const room = onlineRoom;
       const mySeat = room.players.find((p) => p.id === playerId);
+      const onlineDecider = room.ruleMode === 'classic' ? room.deciderState : null;
       const isMyTurn =
         room.status === 'playing' &&
         room.ruleMode === 'classic' &&
+        !onlineDecider &&
         room.players[room.currentTurnIndex]?.id === playerId &&
         !onlineSweep;
       const opponents = room.players.filter((p) => p.id !== playerId);
-      const showOnlineReveal = onlineMatchReveal && activePile.length === 0 && !onlineSweep;
+      const showOnlineReveal =
+        onlineMatchReveal && activePile.length === 0 && !onlineSweep && !onlineDecider;
 
       return (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#E4DFD3] rounded-xl px-4 py-3 shadow-xs">
+          <div className="club-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
             <div className="flex items-center gap-3 text-sm">
-              <span className="text-[#5A6270] font-medium">Room Code</span>
-              <span className="font-mono-num font-bold text-lg tracking-widest text-[#0F4A33]">
+              <span className="text-[#A1B0A8] font-medium">Room Code</span>
+              <span className="font-mono-num font-bold text-lg tracking-widest text-[#F59E0B]">
                 {room.code}
               </span>
               <button
                 type="button"
                 onClick={() => void copyInvite(room.code)}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#F6F4EE] hover:bg-[#EAE5D9] text-xs font-semibold text-[#14181F] transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2C453B] text-xs font-semibold text-[#F7F2E7] transition-colors cursor-pointer whitespace-nowrap"
               >
                 {copiedCode ? (
-                  <Check className="w-3.5 h-3.5 text-[#0F4A33]" />
+                  <Check className="w-3.5 h-3.5 text-[#34D399]" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5 text-[#A1B0A8]" />
                 )}
                 <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-[#5A6270]">
+            <div className="flex items-center gap-3 text-xs text-[#A1B0A8]">
               <span>
                 Rule:{' '}
-                {room.ruleMode === 'memory'
-                  ? `Memory Guess (${room.cardsPerPlayer || 15} each)`
-                  : 'Classic Match-to-Win'}
+                <span className="text-[#F7F2E7] font-medium">
+                  {room.ruleMode === 'memory'
+                    ? `Memory Guess (${room.cardsPerPlayer || 15} each)`
+                    : 'Classic Match-to-Win'}
+                </span>
               </span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="text-[#2E483D]">·</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1855,7 +2668,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                     void leaveOnlineRoom(codeToLeave, uid).catch(() => undefined);
                   }
                 }}
-                className="flex items-center gap-1 text-[#D9381E] hover:underline font-semibold cursor-pointer"
+                className="flex items-center gap-1 text-[#FCA5A5] hover:text-[#F87171] font-semibold cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Leave Room</span>
@@ -1864,26 +2677,26 @@ export const TashTable: React.FC<TashTableProps> = ({
           </div>
 
           {onlineError && (
-            <div className="bg-red-50 border border-red-200 text-red-800 text-sm rounded-xl px-4 py-2.5">
+            <div className="bg-[#2C1215] border border-[#7F1D1D] text-[#FECACA] text-sm rounded-xl px-4 py-2.5">
               {onlineError}
             </div>
           )}
 
           {room.status === 'lobby' && (
-            <div className="bg-white border border-[#E4DFD3] rounded-2xl p-6 space-y-5 shadow-xs">
+            <div className="club-panel rounded-2xl p-6 space-y-5 shadow-md">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-xl font-display font-bold text-[#14181F]">
+                  <h3 className="text-xl font-display font-bold text-[#F7F2E7]">
                     Room Lobby ({room.players.length}/4 Players)
                   </h3>
-                  <p className="text-sm text-[#5A6270] mt-1">
+                  <p className="text-sm text-[#A1B0A8] mt-1">
                     Invite friends directly below or share code{' '}
-                    <span className="font-mono-num text-[#0F4A33] font-bold">{room.code}</span>.
+                    <span className="font-mono-num text-[#F59E0B] font-bold">{room.code}</span>.
                   </p>
                 </div>
 
                 {room.hostId === playerId ? (
-                  <div className="flex items-center gap-1 bg-[#F6F4EE] p-1 rounded-lg border border-[#E4DFD3]">
+                  <div className="flex items-center gap-1 bg-[#0D1814] p-1 rounded-xl border border-[#243930]">
                     <button
                       type="button"
                       disabled={onlineBusy || !uid}
@@ -1893,10 +2706,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                           setOnlineRuleMode(room.code, uid, 'classic'),
                         )
                       }
-                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                         room.ruleMode === 'classic'
-                          ? 'bg-[#D9381E] text-white'
-                          : 'text-[#5A6270] hover:text-[#14181F]'
+                          ? 'bg-[#E03E24] text-white'
+                          : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                       }`}
                     >
                       Classic Match
@@ -1910,17 +2723,17 @@ export const TashTable: React.FC<TashTableProps> = ({
                           setOnlineRuleMode(room.code, uid, 'memory', memoryCardsPerPlayer),
                         )
                       }
-                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                         room.ruleMode === 'memory'
-                          ? 'bg-[#D9381E] text-white'
-                          : 'text-[#5A6270] hover:text-[#14181F]'
+                          ? 'bg-[#E03E24] text-white'
+                          : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                       }`}
                     >
                       Memory Guess
                     </button>
                   </div>
                 ) : (
-                  <span className="px-3 py-1.5 rounded-lg bg-[#F6F4EE] border border-[#E4DFD3] text-xs font-semibold text-[#14181F]">
+                  <span className="px-3 py-1.5 rounded-lg bg-[#162620] border border-[#243930] text-xs font-semibold text-[#FDE68A]">
                     {room.ruleMode === 'memory'
                       ? `Memory Guess (${room.cardsPerPlayer || 15} each)`
                       : 'Classic Match'}
@@ -1929,13 +2742,13 @@ export const TashTable: React.FC<TashTableProps> = ({
               </div>
 
               {room.ruleMode === 'memory' && (
-                <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="bg-[#162620] border border-[#243930] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-bold text-[#14181F]">
+                    <div className="text-xs font-bold text-[#F7F2E7]">
                       Memory Cards Per Player: {room.cardsPerPlayer || 15} (
                       {(room.cardsPerPlayer || 15) * room.players.length} total on board)
                     </div>
-                    <div className="text-[11px] text-[#5A6270] mt-0.5">
+                    <div className="text-[11px] text-[#A1B0A8] mt-0.5">
                       Each player puts equal cards face-up, then they flip in place for asking &amp; guessing.
                     </div>
                   </div>
@@ -1956,8 +2769,8 @@ export const TashTable: React.FC<TashTableProps> = ({
                           }}
                           className={`px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer ${
                             room.cardsPerPlayer === cnt
-                              ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                              : 'bg-white text-[#5A6270] border-[#E4DFD3]'
+                              ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                              : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930] hover:text-[#F7F2E7]'
                           }`}
                         >
                           {cnt}
@@ -1976,7 +2789,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                             void setOnlineCardsPerPlayer(room.code, uid, val).catch(() => undefined);
                           }
                         }}
-                        className="w-24 accent-[#D9381E] ml-1"
+                        className="w-24 accent-[#F59E0B] ml-1"
                         aria-label="Cards per player"
                       />
                     </div>
@@ -1988,25 +2801,25 @@ export const TashTable: React.FC<TashTableProps> = ({
                 {room.players.map((p) => (
                   <div
                     key={p.id}
-                    className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-3.5 space-y-2.5"
+                    className="bg-[#162620] border border-[#243930] rounded-xl p-3.5 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="text-sm font-semibold text-[#14181F] flex items-center gap-1.5">
+                        <div className="text-sm font-semibold text-[#F7F2E7] flex items-center gap-1.5">
                           <span className="truncate max-w-[110px]">{p.name}</span>
                           {p.id === room.hostId && (
-                            <span className="text-[11px] text-[#D97706] font-mono-num font-bold">
+                            <span className="text-[11px] text-[#F59E0B] font-mono-num font-bold">
                               HOST
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-[#5A6270] font-mono-num mt-0.5">
+                        <div className="text-xs text-[#A1B0A8] font-mono-num mt-0.5">
                           {p.cardCount} Cards
                         </div>
                       </div>
                       <span
                         className={`text-xs font-semibold ${
-                          p.connected ? 'text-[#0F4A33]' : 'text-[#9CA3AF]'
+                          p.connected ? 'text-[#34D399]' : 'text-[#6E8077]'
                         }`}
                       >
                         {p.connected ? 'Ready' : 'Offline'}
@@ -2014,8 +2827,8 @@ export const TashTable: React.FC<TashTableProps> = ({
                     </div>
 
                     {p.id !== playerId && (
-                      <div className="pt-1 border-t border-[#ECE7DC]">
-                        {renderFriendButton(p.id, p.name)}
+                      <div className="pt-2 border-t border-[#243930]">
+                        {renderFriendButton(p.id, p.name, true)}
                       </div>
                     )}
                   </div>
@@ -2024,19 +2837,19 @@ export const TashTable: React.FC<TashTableProps> = ({
 
               {/* Host: One-Tap Invite Friends Panel */}
               {room.hostId === playerId && (
-                <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
+                <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-[#14181F] flex items-center gap-1.5">
-                      <Send className="w-4 h-4 text-[#D9381E]" />
+                    <span className="text-sm font-bold text-[#F7F2E7] flex items-center gap-1.5">
+                      <Send className="w-4 h-4 text-[#F59E0B]" />
                       <span>Invite Friends (No Room Code Needed)</span>
                     </span>
-                    <span className="text-xs text-[#5A6270]">
+                    <span className="text-xs text-[#A1B0A8]">
                       {acceptedFriends.length} {acceptedFriends.length === 1 ? 'Friend' : 'Friends'}
                     </span>
                   </div>
 
                   {acceptedFriends.length === 0 ? (
-                    <p className="text-xs text-[#5A6270]">
+                    <p className="text-xs text-[#A1B0A8]">
                       No saved friends yet. Add opponents right after a match or from the Ranks tab to invite them here in 1 tap.
                     </p>
                   ) : (
@@ -2048,17 +2861,17 @@ export const TashTable: React.FC<TashTableProps> = ({
                         return (
                           <div
                             key={f.id}
-                            className="bg-white border border-[#E4DFD3] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                            className="bg-[#0D1814] border border-[#243930] rounded-lg px-3 py-2 flex items-center justify-between gap-2"
                           >
-                            <span className="text-xs font-semibold text-[#14181F] truncate">
+                            <span className="text-xs font-semibold text-[#F7F2E7] truncate">
                               {f.friendName}
                             </span>
                             {alreadySeated ? (
-                              <span className="text-[11px] font-semibold text-[#0F4A33]">
+                              <span className="text-[11px] font-semibold text-[#34D399]">
                                 In Room
                               </span>
                             ) : alreadyInvited ? (
-                              <span className="text-[11px] font-semibold text-[#D97706]">
+                              <span className="text-[11px] font-semibold text-[#F59E0B]">
                                 Invited ✓
                               </span>
                             ) : (
@@ -2080,7 +2893,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                                     setFriendActionBusy(null);
                                   }
                                 }}
-                                className="px-2.5 py-1 rounded-md bg-[#0F4A33] hover:bg-[#0c3c29] disabled:opacity-45 text-white text-[11px] font-semibold cursor-pointer"
+                                className="px-2.5 py-1 rounded-md bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-45 text-[#0A1310] text-[11px] font-bold cursor-pointer"
                               >
                                 Invite
                               </button>
@@ -2101,13 +2914,13 @@ export const TashTable: React.FC<TashTableProps> = ({
                       uid && void handleOnlineAction(() => startOnlineMatch(room.code, uid))
                     }
                     disabled={onlineBusy || room.players.length < 2 || !uid}
-                    className="px-5 py-2.5 rounded-xl bg-[#D9381E] hover:bg-[#be2e17] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4" />
                     <span>Start Match</span>
                   </button>
                 ) : (
-                  <p className="text-sm font-medium text-[#5A6270]">
+                  <p className="text-sm font-medium text-[#A1B0A8]">
                     Waiting for host to start the match...
                   </p>
                 )}
@@ -2115,7 +2928,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                 <button
                   type="button"
                   onClick={onOpenVillage}
-                  className="px-4 py-2.5 rounded-xl bg-[#0F4A33] hover:bg-[#0c3c29] text-white text-sm font-medium flex items-center gap-2 transition-colors cursor-pointer"
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2C453B] text-[#FDE68A] text-sm font-medium flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Trees className="w-4 h-4 text-[#F59E0B]" />
                   <span>Go for Card Search in Village</span>
@@ -2128,7 +2941,7 @@ export const TashTable: React.FC<TashTableProps> = ({
             const onlineMem = room.ruleMode === 'memory' ? room.memoryState : null;
             const mySeatIdx = room.players.findIndex((p) => p.id === playerId);
             return (
-              <div className="felt-table border-[6px] border-[#3D2417] rounded-2xl p-4 sm:p-6 shadow-xl space-y-5 text-white">
+              <div className="felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 text-[#F7F2E7]">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {opponents.map((opp) => {
                     const oppIdx = room.players.findIndex((p) => p.id === opp.id);
@@ -2167,28 +2980,28 @@ export const TashTable: React.FC<TashTableProps> = ({
                         key={opp.id}
                         className={`rounded-xl px-4 py-3 border transition-colors space-y-2 ${
                           isTurn
-                            ? 'bg-black/45 border-[#F59E0B]'
-                            : 'bg-black/25 border-white/15'
+                            ? 'bg-[#0B1712]/85 border-[#F59E0B]'
+                            : 'bg-[#0B1712]/55 border-[#243930]'
                         }`}
                       >
                         <div className="flex items-center justify-between">
                           <div>
-                            <div className="text-sm font-semibold text-white flex items-center gap-2">
+                            <div className="text-sm font-semibold text-[#F7F2E7] flex items-center gap-2">
                               <span>{opp.name}</span>
                               {!opp.connected && (
-                                <span className="text-[10px] text-white/60">(Offline)</span>
+                                <span className="text-[10px] text-[#A1B0A8]">(Offline)</span>
                               )}
                             </div>
-                            <div className="text-xs text-white/75 mt-0.5">{oppSubtitle}</div>
+                            <div className="text-xs text-[#CBD5CF] mt-0.5">{oppSubtitle}</div>
                           </div>
                           <div className="text-right">
                             <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
                               {oppValue}
                             </div>
-                            <div className="text-[10px] text-white/70 uppercase">{oppLabel}</div>
+                            <div className="text-[10px] text-[#A1B0A8] uppercase">{oppLabel}</div>
                           </div>
                         </div>
-                        <div className="pt-1 border-t border-white/10">
+                        <div className="pt-1 border-t border-[#243930]">
                           {renderFriendButton(opp.id, opp.name, true)}
                         </div>
                       </div>
@@ -2198,12 +3011,12 @@ export const TashTable: React.FC<TashTableProps> = ({
 
                 {room.lastEvent && (
                   <div
-                    className={`text-center py-2 px-4 rounded-lg text-sm font-semibold border ${
+                    className={`text-center py-2 px-4 rounded-xl text-sm font-semibold border ${
                       room.lastEvent.type === 'match' || room.lastEvent.type === 'win'
-                        ? 'bg-[#F59E0B]/20 border-[#F59E0B]/60 text-[#FDE68A]'
+                        ? 'bg-[#F59E0B]/15 border-[#F59E0B]/55 text-[#FDE68A]'
                         : room.lastEvent.type === 'penalty'
-                          ? 'bg-red-950/70 border-red-400/50 text-red-200'
-                          : 'bg-black/30 border-white/15 text-white/90'
+                          ? 'bg-[#2C1215]/90 border-[#7F1D1D] text-[#FECACA]'
+                          : 'bg-[#0B1712]/65 border-[#243930] text-[#F7F2E7]'
                     }`}
                   >
                     {room.lastEvent.message}
@@ -2233,6 +3046,48 @@ export const TashTable: React.FC<TashTableProps> = ({
                       uid &&
                       void advanceOnlineMemoryTurn(room.code, uid).catch((err) =>
                         setOnlineError(err instanceof Error ? err.message : 'Next turn failed.'),
+                      ),
+                  })
+                ) : onlineDecider ? (
+                  renderDeciderBoard({
+                    ds: onlineDecider,
+                    isOnline: true,
+                    canActAsChooser: onlineDecider.chooserId === playerId,
+                    canActAsHolder: onlineDecider.holderId === playerId,
+                    isPassAndPlay: false,
+                    dealStep: onlineDealStep,
+                    onPickCard: (cardUid) =>
+                      uid &&
+                      void pickOnlineDeciderCard(room.code, uid, cardUid).catch((err) =>
+                        setOnlineError(err instanceof Error ? err.message : 'Pick failed.'),
+                      ),
+                    onShuffleStack: () =>
+                      uid &&
+                      void shuffleOnlineDeciderStack(room.code, uid).catch((err) =>
+                        setOnlineError(err instanceof Error ? err.message : 'Mixup failed.'),
+                      ),
+                    onMoveTarget: (insertIndex) =>
+                      uid &&
+                      void moveOnlineDeciderTarget(room.code, uid, insertIndex).catch((err) =>
+                        setOnlineError(err instanceof Error ? err.message : 'Move failed.'),
+                      ),
+                    onConfirmHide: () =>
+                      uid &&
+                      void confirmOnlineDeciderHide(room.code, uid).catch((err) =>
+                        setOnlineError(err instanceof Error ? err.message : 'Confirm failed.'),
+                      ),
+                    onChooseStarter: (side) => {
+                      setOnlineDealStep(0);
+                      if (uid) {
+                        void chooseOnlineDeciderStarter(room.code, uid, side).catch((err) =>
+                          setOnlineError(err instanceof Error ? err.message : 'Choice failed.'),
+                        );
+                      }
+                    },
+                    onCompleteResolve: () =>
+                      uid &&
+                      void resolveOnlineDecider(room.code, uid).catch((err) =>
+                        setOnlineError(err instanceof Error ? err.message : 'Resolve failed.'),
                       ),
                   })
                 ) : (
@@ -2282,7 +3137,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                           })}
                         </div>
 
-                        <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#14181F] text-xs font-extrabold shadow-md animate-match-flash">
+                        <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
                           MATCH! {onlineSweep.winnerName} +{onlineSweep.lootCount} Cards
                         </div>
                       </>
@@ -2292,9 +3147,9 @@ export const TashTable: React.FC<TashTableProps> = ({
                       <>
                         <div className="relative w-32 h-40 flex items-center justify-center">
                           {activePile.length === 0 ? (
-                            <div className="w-24 h-34 rounded-lg border-2 border-dashed border-white/25 flex flex-col items-center justify-center text-center p-2">
-                              <span className="text-xs text-white/80 font-medium">Empty Pile</span>
-                              <span className="text-[11px] text-white/60 mt-1">
+                            <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/45 bg-[#0A1A13]/65 flex flex-col items-center justify-center text-center p-2">
+                              <span className="text-xs text-[#FDE68A] font-medium">Empty Pile</span>
+                              <span className="text-[11px] text-[#CBD5CF] mt-1">
                                 Throw First Card
                               </span>
                             </div>
@@ -2326,11 +3181,11 @@ export const TashTable: React.FC<TashTableProps> = ({
                           )}
                         </div>
 
-                        <div className="mt-4 flex items-center gap-3 text-xs text-white/85 font-mono-num">
+                        <div className="mt-4 inline-flex items-center gap-3 text-xs text-[#F7F2E7] font-mono-num bg-[#0B1712]/75 border border-[#243930] px-3.5 py-1.5 rounded-xl">
                           <span>Table Pile: {activePile.length} Cards</span>
                           {activeTopCard && (
                             <>
-                              <span aria-hidden="true">·</span>
+                              <span aria-hidden="true" className="text-[#4B6B5C]">·</span>
                               <span>
                                 Top: {BRAND_MAP[activeTopCard.brand]?.name || activeTopCard.brand} (
                                 {activeTopCard.playedByName})
@@ -2343,7 +3198,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                   </div>
                 )}
 
-                <div className="bg-black/35 border border-white/15 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <div className="relative">
                       {mySeat && mySeat.cardCount > 0 ? (
@@ -2359,19 +3214,19 @@ export const TashTable: React.FC<TashTableProps> = ({
                           }
                         />
                       ) : (
-                        <div className="w-14 h-20 rounded-md border border-dashed border-red-300/60 flex items-center justify-center text-[10px] text-red-200 text-center px-1">
+                        <div className="w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] text-[#FECACA] text-center px-1">
                           0 Cards
                         </div>
                       )}
                     </div>
                     <div>
-                      <div className="text-sm font-bold text-white">{playerName} (You)</div>
+                      <div className="text-sm font-bold text-[#F7F2E7]">{playerName} (You)</div>
                       {onlineMem ? (
                         <div className="flex items-baseline gap-2.5">
                           <span className="font-mono-num text-2xl font-bold text-[#F59E0B]">
                             {onlineMem.scores[playerId] || 0} Won
                           </span>
-                          <span className="text-xs text-white/70 font-mono-num">
+                          <span className="text-xs text-[#A1B0A8] font-mono-num">
                             Reserve: {mySeat?.cardCount ?? totalMyCards}
                           </span>
                         </div>
@@ -2390,8 +3245,8 @@ export const TashTable: React.FC<TashTableProps> = ({
                           className={`px-4 py-2 rounded-xl font-display font-bold text-xs border ${
                             (onlineMem.phase === 'ask' && onlineMem.askerIndex === mySeatIdx) ||
                             (onlineMem.phase === 'guess' && onlineMem.guesserIndex === mySeatIdx)
-                              ? 'bg-[#F59E0B] text-[#14181F] border-[#F59E0B]'
-                              : 'bg-black/35 text-white/80 border-white/15'
+                              ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                              : 'bg-[#162620] text-[#CBD5CF] border-[#243930]'
                           }`}
                         >
                           {onlineMem.phase === 'reveal'
@@ -2404,19 +3259,44 @@ export const TashTable: React.FC<TashTableProps> = ({
                                   ? 'Revealing Card...'
                                   : 'Opponent Turn...'}
                         </span>
+                      ) : onlineDecider ? (
+                        <span className="px-4 py-2 rounded-xl font-display font-bold text-xs bg-[#F59E0B]/15 text-[#FDE68A] border border-[#F59E0B]/50">
+                          Tera-Mera Decider Active
+                        </span>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={!isMyTurn || !uid}
-                          onClick={handleOnlinePlayMove}
-                          className={`px-6 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${
-                            isMyTurn
-                              ? 'bg-[#D9381E] hover:bg-[#be2e17] text-white shadow-lg active:scale-95'
-                              : 'bg-white/15 text-white/55 cursor-not-allowed'
-                          }`}
-                        >
-                          {isMyTurn ? 'Throw Card' : 'Opponent Turn...'}
-                        </button>
+                        <>
+                          {mySeat && mySeat.cardCount > 1 && uid && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playCardSlap();
+                                setOnlineMixupFlash(true);
+                                window.setTimeout(() => setOnlineMixupFlash(false), 850);
+                                void mixupOnlineDeck(room.code, uid).catch((err) =>
+                                  setOnlineError(
+                                    err instanceof Error ? err.message : 'Mixup failed.',
+                                  ),
+                                );
+                              }}
+                              className="min-h-[48px] px-4 py-3 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Shuffle className="w-4 h-4 text-[#F59E0B]" />
+                              <span>{onlineMixupFlash ? 'Mixed!' : 'Mixup'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!isMyTurn || !uid}
+                            onClick={handleOnlinePlayMove}
+                            className={`min-h-[48px] px-7 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${
+                              isMyTurn
+                                ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white shadow-lg active:scale-95'
+                                : 'bg-[#162620] border border-[#243930] text-[#6E8077] cursor-not-allowed'
+                            }`}
+                          >
+                            {isMyTurn ? 'Throw Card' : 'Opponent Turn...'}
+                          </button>
+                        </>
                       )
                     ) : (
                       <>
@@ -2428,7 +3308,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                               uid &&
                               void handleOnlineAction(() => startOnlineMatch(room.code, uid))
                             }
-                            className="px-5 py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+                            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
                           >
                             <RotateCcw className="w-4 h-4" />
                             <span>Play Again</span>
@@ -2437,7 +3317,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                         <button
                           type="button"
                           onClick={onOpenVillage}
-                          className="px-4 py-2.5 rounded-lg bg-[#F59E0B] hover:bg-[#d97706] text-[#14181F] text-sm font-bold flex items-center gap-2 cursor-pointer"
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer"
                         >
                           <Trees className="w-4 h-4" />
                           <span>Go for Card Search in Village</span>
@@ -2459,17 +3339,21 @@ export const TashTable: React.FC<TashTableProps> = ({
       const isPlayer1Turn =
         localStatus === 'playing' &&
         ruleMode === 'classic' &&
+        !localDecider &&
         turnIndex === 0 &&
         !localBotPause;
-      const showLocalReveal = localMatchReveal && centerPile.length === 0 && !localSweep;
+      const showLocalReveal =
+        localMatchReveal && centerPile.length === 0 && !localSweep && !localDecider;
       const activeLocalMem = ruleMode === 'memory' ? localMemory : null;
 
       return (
-        <div className="felt-table border-[6px] border-[#3D2417] rounded-2xl p-4 sm:p-6 shadow-xl space-y-5 text-white">
+        <div className="felt-table border-[5px] border-[#3B2216] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 text-[#F7F2E7]">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-white/80 flex items-center gap-2">
-              <span>{category === 'bots' ? 'VS Computer' : 'Local Pass & Play'}</span>
-              <span aria-hidden="true">·</span>
+            <div className="text-xs text-[#CBD5CF] flex items-center gap-2 bg-[#0B1712]/75 border border-[#243930] px-3 py-1.5 rounded-lg">
+              <span className="font-semibold text-[#FDE68A]">
+                {category === 'bots' ? 'VS Computer' : 'Local Pass & Play'}
+              </span>
+              <span aria-hidden="true" className="text-[#4B6B5C]">·</span>
               <span>
                 {ruleMode === 'memory'
                   ? `Memory Guess (${activeLocalMem?.cardsPerPlayer ?? memoryCardsPerPlayer} each)`
@@ -2485,9 +3369,12 @@ export const TashTable: React.FC<TashTableProps> = ({
                 setLocalFlyingCard(null);
                 setLocalBotPause(false);
                 setLocalMemory(null);
+                setLocalDecider(null);
+                setLocalDeciderPrivacyOpen(false);
+                setLocalDealStep(0);
                 setLocalStatus('setup');
               }}
-              className="px-3 py-1.5 rounded-lg bg-black/30 hover:bg-black/45 border border-white/15 text-xs font-medium text-white cursor-pointer"
+              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#0B1712]/75 hover:bg-[#0B1712]/90 border border-[#243930] text-xs font-semibold text-[#F7F2E7] cursor-pointer transition-colors"
             >
               Change Mode
             </button>
@@ -2514,13 +3401,13 @@ export const TashTable: React.FC<TashTableProps> = ({
                   key={seat.id}
                   className={`rounded-xl px-4 py-3 border transition-colors flex items-center justify-between gap-3 ${
                     isSeatTurn
-                      ? 'bg-black/45 border-[#F59E0B]'
-                      : 'bg-black/25 border-white/15'
+                      ? 'bg-[#0B1712]/85 border-[#F59E0B]'
+                      : 'bg-[#0B1712]/55 border-[#243930]'
                   }`}
                 >
                   <div>
-                    <div className="text-sm font-bold text-white">{seat.name}</div>
-                    <div className="text-xs text-white/75 font-mono-num mt-0.5">
+                    <div className="text-sm font-bold text-[#F7F2E7]">{seat.name}</div>
+                    <div className="text-xs text-[#CBD5CF] font-mono-num mt-0.5">
                       {activeLocalMem
                         ? `${activeLocalMem.scores[seat.id] || 0} Won`
                         : `${seat.deck.length} Cards`}
@@ -2528,22 +3415,34 @@ export const TashTable: React.FC<TashTableProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {!activeLocalMem && !seat.isBot && localStatus === 'playing' && (
-                      <button
-                        type="button"
-                        disabled={!isSeatTurn}
-                        onClick={() => executeLocalPlay(seatIdx)}
-                        className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                          isSeatTurn
-                            ? 'bg-[#D9381E] text-white'
-                            : 'bg-white/15 text-white/50 cursor-not-allowed'
-                        }`}
-                      >
-                        Throw
-                      </button>
+                    {!activeLocalMem && !seat.isBot && !localDecider && localStatus === 'playing' && (
+                      <>
+                        {seat.deck.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleLocalMixupDeck(seatIdx)}
+                            className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-xs font-semibold text-[#FDE68A] flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <Shuffle className="w-3.5 h-3.5 text-[#F59E0B]" />
+                            <span>{localMixupFlashId === seat.id ? 'Mixed!' : 'Mixup'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!isSeatTurn}
+                          onClick={() => executeLocalPlay(seatIdx)}
+                          className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            isSeatTurn
+                              ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white'
+                              : 'bg-[#162620] text-[#6E8077] cursor-not-allowed'
+                          }`}
+                        >
+                          Throw
+                        </button>
+                      </>
                     )}
                     {activeLocalMem && (
-                      <span className="text-xs font-medium text-white/80">
+                      <span className="text-xs font-medium text-[#FDE68A]">
                         {activeLocalMem.phase === 'reveal'
                           ? 'Studying...'
                           : activeLocalMem.askerIndex === seatIdx
@@ -2560,7 +3459,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                       </span>
                     )}
                     {!activeLocalMem && seat.isBot && (
-                      <span className="text-xs font-medium text-white/75">
+                      <span className="text-xs font-medium text-[#A1B0A8]">
                         {isSeatTurn ? 'Playing...' : seat.deck.length === 0 ? 'Out' : 'Bot'}
                       </span>
                     )}
@@ -2572,12 +3471,12 @@ export const TashTable: React.FC<TashTableProps> = ({
 
           {banner && (
             <div
-              className={`text-center py-2 px-4 rounded-lg text-sm font-semibold border ${
+              className={`text-center py-2 px-4 rounded-xl text-sm font-semibold border ${
                 banner.type === 'match' || banner.type === 'win'
-                  ? 'bg-[#F59E0B]/20 border-[#F59E0B]/60 text-[#FDE68A]'
+                  ? 'bg-[#F59E0B]/20 border-[#F59E0B]/55 text-[#FDE68A]'
                   : banner.type === 'penalty'
-                    ? 'bg-red-950/70 border-red-400/50 text-red-200'
-                    : 'bg-black/30 border-white/15 text-white/90'
+                    ? 'bg-[#2C1215]/90 border-[#7F1D1D] text-[#FECACA]'
+                    : 'bg-[#0B1712]/80 border-[#243930] text-[#F7F2E7]'
               }`}
             >
               {banner.text}
@@ -2595,6 +3494,27 @@ export const TashTable: React.FC<TashTableProps> = ({
               onAsk: handleLocalMemoryAsk,
               onGuess: handleLocalMemoryGuess,
               onNext: handleLocalMemoryNextTurn,
+            })
+          ) : localDecider ? (
+            renderDeciderBoard({
+              ds: localDecider,
+              isOnline: false,
+              canActAsChooser:
+                category === 'local'
+                  ? !seats.find((s) => s.id === localDecider.chooserId)?.isBot
+                  : localDecider.chooserId === playerId,
+              canActAsHolder:
+                category === 'local'
+                  ? !seats.find((s) => s.id === localDecider.holderId)?.isBot
+                  : localDecider.holderId === playerId,
+              isPassAndPlay: category === 'local',
+              dealStep: localDealStep,
+              onPickCard: handleLocalDeciderPick,
+              onShuffleStack: handleLocalDeciderShuffle,
+              onMoveTarget: handleLocalDeciderMove,
+              onConfirmHide: handleLocalDeciderConfirmHide,
+              onChooseStarter: handleLocalDeciderChooseStarter,
+              onCompleteResolve: handleLocalDeciderComplete,
             })
           ) : (
             <div className="flex flex-col items-center justify-center py-4 min-h-[220px]">
@@ -2641,7 +3561,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                     })}
                   </div>
 
-                  <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#14181F] text-xs font-extrabold shadow-md animate-match-flash">
+                  <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
                     MATCH! {localSweep.winnerName} +{localSweep.lootCount} Cards
                   </div>
                 </>
@@ -2651,9 +3571,9 @@ export const TashTable: React.FC<TashTableProps> = ({
                 <>
                   <div className="relative w-32 h-40 flex items-center justify-center">
                     {centerPile.length === 0 ? (
-                      <div className="w-24 h-34 rounded-lg border-2 border-dashed border-white/25 flex flex-col items-center justify-center text-center p-2">
-                        <span className="text-xs text-white/80 font-medium">Empty Pile</span>
-                        <span className="text-[11px] text-white/60 mt-1">Throw a Card</span>
+                      <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/45 bg-[#0A1A13]/65 flex flex-col items-center justify-center text-center p-2">
+                        <span className="text-xs text-[#FDE68A] font-medium">Empty Pile</span>
+                        <span className="text-[11px] text-[#CBD5CF] mt-1">Throw a Card</span>
                       </div>
                     ) : (
                       centerPile.slice(-3).map((entry, idx, arr) => {
@@ -2683,11 +3603,11 @@ export const TashTable: React.FC<TashTableProps> = ({
                     )}
                   </div>
 
-                  <div className="mt-4 flex items-center gap-3 text-xs text-white/85 font-mono-num">
+                  <div className="mt-4 inline-flex items-center gap-3 text-xs text-[#F7F2E7] font-mono-num bg-[#0B1712]/75 border border-[#243930] px-3.5 py-1.5 rounded-xl">
                     <span>Table Pile: {centerPile.length} Cards</span>
                     {activeTopCard && (
                       <>
-                        <span aria-hidden="true">·</span>
+                        <span aria-hidden="true" className="text-[#4B6B5C]">·</span>
                         <span>
                           Top: {BRAND_MAP[activeTopCard.brand]?.name || activeTopCard.brand} (
                           {activeTopCard.playedByName})
@@ -2700,7 +3620,7 @@ export const TashTable: React.FC<TashTableProps> = ({
             </div>
           )}
 
-          <div className="bg-black/35 border border-white/15 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               {mySeat && mySeat.deck.length > 0 ? (
                 <MatchboxCard
@@ -2715,19 +3635,19 @@ export const TashTable: React.FC<TashTableProps> = ({
                   }
                 />
               ) : (
-                <div className="w-14 h-20 rounded-md border border-dashed border-red-300/60 flex items-center justify-center text-[10px] text-red-200 text-center px-1">
+                <div className="w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] text-[#FECACA] text-center px-1">
                   0 Cards
                 </div>
               )}
 
               <div>
-                <div className="text-sm font-bold text-white">{mySeat?.name} (You)</div>
+                <div className="text-sm font-bold text-[#F7F2E7]">{mySeat?.name} (You)</div>
                 {activeLocalMem ? (
                   <div className="flex items-baseline gap-2.5">
                     <span className="font-mono-num text-2xl font-bold text-[#F59E0B]">
                       {activeLocalMem.scores[playerId] || 0} Won
                     </span>
-                    <span className="text-xs text-white/70 font-mono-num">
+                    <span className="text-xs text-[#A1B0A8] font-mono-num">
                       Deck: {mySeat?.deck.length ?? totalMyCards}
                     </span>
                   </div>
@@ -2746,8 +3666,8 @@ export const TashTable: React.FC<TashTableProps> = ({
                     className={`px-4 py-2 rounded-xl font-display font-bold text-xs border ${
                       (activeLocalMem.phase === 'ask' && activeLocalMem.askerIndex === 0) ||
                       (activeLocalMem.phase === 'guess' && activeLocalMem.guesserIndex === 0)
-                        ? 'bg-[#F59E0B] text-[#14181F] border-[#F59E0B]'
-                        : 'bg-black/35 text-white/80 border-white/15'
+                        ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                        : 'bg-[#162620] text-[#CBD5CF] border-[#243930]'
                     }`}
                   >
                     {activeLocalMem.phase === 'reveal'
@@ -2766,19 +3686,35 @@ export const TashTable: React.FC<TashTableProps> = ({
                               ? 'Revealing Card...'
                               : 'Bot Turn...'}
                   </span>
+                ) : localDecider ? (
+                  <span className="px-4 py-2 rounded-xl font-display font-bold text-xs bg-[#F59E0B]/15 text-[#FDE68A] border border-[#F59E0B]/50">
+                    Tera-Mera Decider Active
+                  </span>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={!isPlayer1Turn}
-                    onClick={() => executeLocalPlay(0)}
-                    className={`px-6 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${
-                      isPlayer1Turn
-                        ? 'bg-[#D9381E] hover:bg-[#be2e17] text-white shadow-lg active:scale-95'
-                        : 'bg-white/15 text-white/55 cursor-not-allowed'
-                    }`}
-                  >
-                    {isPlayer1Turn ? 'Throw Card' : 'Opponent Turn...'}
-                  </button>
+                  <>
+                    {mySeat && mySeat.deck.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleLocalMixupDeck(0)}
+                        className="min-h-[48px] px-4 py-3 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Shuffle className="w-4 h-4 text-[#F59E0B]" />
+                        <span>{localMixupFlashId === mySeat.id ? 'Mixed!' : 'Mixup'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!isPlayer1Turn}
+                      onClick={() => executeLocalPlay(0)}
+                      className={`min-h-[48px] px-7 py-3 rounded-xl font-display font-bold text-sm transition-all cursor-pointer ${
+                        isPlayer1Turn
+                          ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white shadow-lg active:scale-95'
+                          : 'bg-[#162620] border border-[#243930] text-[#6E8077] cursor-not-allowed'
+                      }`}
+                    >
+                      {isPlayer1Turn ? 'Throw Card' : 'Opponent Turn...'}
+                    </button>
+                  </>
                 )
               ) : (
                 <>
@@ -2786,7 +3722,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                     <button
                       type="button"
                       onClick={startOfflineMatch}
-                      className="px-5 py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+                      className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
                     >
                       <RotateCcw className="w-4 h-4" />
                       <span>Play Again</span>
@@ -2795,7 +3731,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                   <button
                     type="button"
                     onClick={onOpenVillage}
-                    className="px-4 py-2.5 rounded-lg bg-[#F59E0B] hover:bg-[#d97706] text-[#14181F] text-sm font-bold flex items-center gap-2 cursor-pointer"
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] text-sm font-bold flex items-center gap-2 cursor-pointer"
                   >
                     <Trees className="w-4 h-4" />
                     <span>Go for Card Search in Village</span>
@@ -2808,44 +3744,57 @@ export const TashTable: React.FC<TashTableProps> = ({
       );
     }
 
-    // Crisp Game Lobby
+    // Heritage Velvet Game Hub Lobby
+    const topShowcaseBrands = [...MATCHBOX_BRANDS]
+      .sort((a, b) => (inventory[b.id] || 0) - (inventory[a.id] || 0))
+      .slice(0, 3);
+    const commonCount = MATCHBOX_BRANDS.filter((b) => b.rarity === 'Common').reduce(
+      (sum, b) => sum + (inventory[b.id] || 0),
+      0,
+    );
+    const rareCount = totalMyCards - commonCount;
+
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-7 bg-white border border-[#E4DFD3] rounded-2xl p-5 sm:p-6 space-y-5 shadow-xs flex flex-col justify-between">
+        <div className="lg:col-span-7 club-panel rounded-2xl p-5 sm:p-7 space-y-5 shadow-md flex flex-col justify-between">
           <div className="space-y-5">
             {category !== 'online' && (
               <>
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-[#5A6270]">
-                    Rule
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
+                    Select Rule Mode
                   </label>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
                       onClick={() => setRuleMode('classic')}
-                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         ruleMode === 'classic'
-                          ? 'bg-[#FFF5F2] border-[#D9381E] text-[#14181F]'
-                          : 'bg-[#FAF9F5] border-[#E4DFD3] text-[#5A6270] hover:border-[#C9C1B0]'
+                          ? 'bg-[#1B2F27] border-[#F59E0B] text-[#F7F2E7]'
+                          : 'bg-[#0D1814] border-[#243930] text-[#A1B0A8] hover:border-[#39584B]'
                       }`}
                     >
-                      <div className="text-sm font-bold text-[#14181F]">Classic</div>
-                      <div className="text-xs text-[#5A6270] mt-0.5">
-                        Match top card to sweep
+                      <div className={`text-sm font-display font-bold ${ruleMode === 'classic' ? 'text-[#FDE68A]' : 'text-[#F7F2E7]'}`}>
+                        Classic Match-to-Win
+                      </div>
+                      <div className="text-xs text-[#A1B0A8] mt-1">
+                        Match the top card brand to sweep the whole pile
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => setRuleMode('memory')}
-                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         ruleMode === 'memory'
-                          ? 'bg-[#FFF5F2] border-[#D9381E] text-[#14181F]'
-                          : 'bg-[#FAF9F5] border-[#E4DFD3] text-[#5A6270] hover:border-[#C9C1B0]'
+                          ? 'bg-[#1B2F27] border-[#F59E0B] text-[#F7F2E7]'
+                          : 'bg-[#0D1814] border-[#243930] text-[#A1B0A8] hover:border-[#39584B]'
                       }`}
                     >
-                      <div className="text-sm font-bold text-[#14181F]">Memory Guess</div>
-                      <div className="text-xs text-[#5A6270] mt-0.5">
-                        Flip in place, ask &amp; guess
+                      <div className={`text-sm font-display font-bold ${ruleMode === 'memory' ? 'text-[#FDE68A]' : 'text-[#F7F2E7]'}`}>
+                        Memory Guess
+                      </div>
+                      <div className="text-xs text-[#A1B0A8] mt-1">
+                        Memorize face-up board, flip in place, ask &amp; guess
                       </div>
                     </button>
                   </div>
@@ -2854,17 +3803,17 @@ export const TashTable: React.FC<TashTableProps> = ({
                 {category === 'bots' ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-[#5A6270]">
-                        Players
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
+                        Table Size
                       </label>
                       <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={() => setBotCount(1)}
-                          className={`flex-1 py-2.5 rounded-lg border text-sm font-semibold cursor-pointer ${
+                          className={`min-h-[42px] flex-1 py-2 rounded-xl border text-sm font-semibold cursor-pointer transition-colors ${
                             botCount === 1
-                              ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                              : 'bg-[#FAF9F5] text-[#5A6270] border-[#E4DFD3]'
+                              ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B] font-bold'
+                              : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930] hover:text-[#F7F2E7]'
                           }`}
                         >
                           1 vs 1
@@ -2872,10 +3821,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                         <button
                           type="button"
                           onClick={() => setBotCount(3)}
-                          className={`flex-1 py-2.5 rounded-lg border text-sm font-semibold cursor-pointer ${
+                          className={`min-h-[42px] flex-1 py-2 rounded-xl border text-sm font-semibold cursor-pointer transition-colors ${
                             botCount === 3
-                              ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                              : 'bg-[#FAF9F5] text-[#5A6270] border-[#E4DFD3]'
+                              ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B] font-bold'
+                              : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930] hover:text-[#F7F2E7]'
                           }`}
                         >
                           4 Players
@@ -2884,7 +3833,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                     </div>
                     {ruleMode === 'memory' ? (
                       <div className="space-y-2">
-                        <label className="block text-xs font-semibold text-[#5A6270]">
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
                           Cards / Player ({memoryCardsPerPlayer} ={' '}
                           {memoryCardsPerPlayer * (botCount + 1)} total)
                         </label>
@@ -2894,10 +3843,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                               key={cnt}
                               type="button"
                               onClick={() => setMemoryCardsPerPlayer(cnt)}
-                              className={`px-2 py-1 rounded text-xs font-bold border cursor-pointer ${
+                              className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
                                 memoryCardsPerPlayer === cnt
-                                  ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                                  : 'bg-[#FAF9F5] text-[#5A6270] border-[#E4DFD3]'
+                                  ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                                  : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930] hover:text-[#F7F2E7]'
                               }`}
                             >
                               {cnt}
@@ -2909,14 +3858,14 @@ export const TashTable: React.FC<TashTableProps> = ({
                             max={30}
                             value={memoryCardsPerPlayer}
                             onChange={(e) => setMemoryCardsPerPlayer(Number(e.target.value))}
-                            className="flex-1 accent-[#D9381E]"
+                            className="flex-1 accent-[#F59E0B]"
                           />
                         </div>
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <label className="block text-xs font-semibold text-[#5A6270]">
-                          Opponent Stack ({friendStartCards})
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
+                          Bot Starting Stack · <span className="font-mono-num text-[#FDE68A]">{friendStartCards}</span>
                         </label>
                         <input
                           type="range"
@@ -2924,7 +3873,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                           max={60}
                           value={friendStartCards}
                           onChange={(e) => setFriendStartCards(Number(e.target.value))}
-                          className="w-full accent-[#D9381E] mt-2"
+                          className="w-full accent-[#F59E0B] mt-3"
                         />
                       </div>
                     )}
@@ -2933,7 +3882,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <label className="block text-xs font-semibold text-[#5A6270]">
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
                           Players
                         </label>
                         <div className="flex gap-2">
@@ -2942,10 +3891,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                               key={cnt}
                               type="button"
                               onClick={() => setLocalPlayerCount(cnt)}
-                              className={`flex-1 py-2 rounded-lg border text-sm font-semibold cursor-pointer ${
+                              className={`min-h-[42px] flex-1 py-2 rounded-xl border text-sm font-semibold cursor-pointer transition-colors ${
                                 localPlayerCount === cnt
-                                  ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                                  : 'bg-[#FAF9F5] text-[#5A6270] border-[#E4DFD3]'
+                                  ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B] font-bold'
+                                  : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930] hover:text-[#F7F2E7]'
                               }`}
                             >
                               {cnt}P
@@ -2956,7 +3905,7 @@ export const TashTable: React.FC<TashTableProps> = ({
 
                       {ruleMode === 'memory' ? (
                         <div className="space-y-2">
-                          <label className="block text-xs font-semibold text-[#5A6270]">
+                          <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
                             Cards / Player ({memoryCardsPerPlayer} ={' '}
                             {memoryCardsPerPlayer * localPlayerCount} total)
                           </label>
@@ -2966,10 +3915,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                                 key={cnt}
                                 type="button"
                                 onClick={() => setMemoryCardsPerPlayer(cnt)}
-                                className={`px-2 py-1 rounded text-xs font-bold border cursor-pointer ${
+                                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
                                   memoryCardsPerPlayer === cnt
-                                    ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                                    : 'bg-[#FAF9F5] text-[#5A6270] border-[#E4DFD3]'
+                                    ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                                    : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930] hover:text-[#F7F2E7]'
                                 }`}
                               >
                                 {cnt}
@@ -2981,14 +3930,14 @@ export const TashTable: React.FC<TashTableProps> = ({
                               max={30}
                               value={memoryCardsPerPlayer}
                               onChange={(e) => setMemoryCardsPerPlayer(Number(e.target.value))}
-                              className="flex-1 accent-[#D9381E]"
+                              className="flex-1 accent-[#F59E0B]"
                             />
                           </div>
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          <label className="block text-xs font-semibold text-[#5A6270]">
-                            Friend Stack ({friendStartCards})
+                          <label className="block text-xs font-semibold uppercase tracking-wider text-[#A1B0A8]">
+                            Friend Stack · <span className="font-mono-num text-[#FDE68A]">{friendStartCards}</span>
                           </label>
                           <input
                             type="range"
@@ -2996,7 +3945,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                             max={60}
                             value={friendStartCards}
                             onChange={(e) => setFriendStartCards(Number(e.target.value))}
-                            className="w-full accent-[#D9381E] mt-2"
+                            className="w-full accent-[#F59E0B] mt-3"
                           />
                         </div>
                       )}
@@ -3015,7 +3964,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                             setFriendNames(next);
                           }}
                           placeholder={`Player ${idx + 2}`}
-                          className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-lg px-3 py-2 text-sm text-[#14181F] focus:outline-none focus:border-[#D9381E]"
+                          className="bg-[#0D1814] border border-[#243930] rounded-xl px-3 py-2.5 text-sm text-[#F7F2E7] placeholder:text-[#6E8077] focus:outline-none focus:border-[#F59E0B]"
                         />
                       ))}
                     </div>
@@ -3026,33 +3975,33 @@ export const TashTable: React.FC<TashTableProps> = ({
 
             {category === 'online' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between text-xs text-[#5A6270]">
-                  <span className={onlineReady ? 'text-[#0F4A33] font-semibold' : ''}>
-                    Online Ready · ID: <span className="font-mono-num">{playerId}</span>
+                <div className="flex items-center justify-between text-xs text-[#A1B0A8]">
+                  <span className={onlineReady ? 'text-[#34D399] font-semibold' : ''}>
+                    Online Ready · ID: <span className="font-mono-num text-[#FDE68A]">{playerId}</span>
                   </span>
-                  <span className="font-mono-num font-bold text-[#0F4A33]">
+                  <span className="font-mono-num font-bold text-[#F59E0B]">
                     {totalMyCards} Cards
                   </span>
                 </div>
 
                 {onlineError && (
-                  <div className="bg-red-50 border border-red-200 text-red-800 text-sm rounded-xl px-4 py-2.5">
+                  <div className="bg-[#2C1215] border border-[#7F1D1D] text-[#FECACA] text-sm rounded-xl px-4 py-2.5">
                     {onlineError}
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
+                  <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="text-sm font-bold text-[#14181F]">Host Room</div>
-                      <div className="flex items-center gap-1 bg-white p-0.5 rounded-md border border-[#E4DFD3]">
+                      <div className="text-sm font-display font-bold text-[#F7F2E7]">Host Room</div>
+                      <div className="flex items-center gap-1 bg-[#0D1814] p-0.5 rounded-lg border border-[#243930]">
                         <button
                           type="button"
                           onClick={() => setRuleMode('classic')}
                           className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
                             ruleMode === 'classic'
-                              ? 'bg-[#D9381E] text-white'
-                              : 'text-[#5A6270]'
+                              ? 'bg-[#E03E24] text-white'
+                              : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                           }`}
                         >
                           Classic
@@ -3062,8 +4011,8 @@ export const TashTable: React.FC<TashTableProps> = ({
                           onClick={() => setRuleMode('memory')}
                           className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
                             ruleMode === 'memory'
-                              ? 'bg-[#D9381E] text-white'
-                              : 'text-[#5A6270]'
+                              ? 'bg-[#E03E24] text-white'
+                              : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                           }`}
                         >
                           Memory
@@ -3071,7 +4020,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                       </div>
                     </div>
                     {ruleMode === 'memory' && (
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#5A6270]">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#A1B0A8]">
                         <span className="font-semibold">Cards / Player: {memoryCardsPerPlayer}</span>
                         <div className="flex items-center gap-1">
                           {([10, 15, 20, 25] as const).map((cnt) => (
@@ -3081,8 +4030,8 @@ export const TashTable: React.FC<TashTableProps> = ({
                               onClick={() => setMemoryCardsPerPlayer(cnt)}
                               className={`px-1.5 py-0.5 rounded font-bold border cursor-pointer ${
                                 memoryCardsPerPlayer === cnt
-                                  ? 'bg-[#0F4A33] text-white border-[#0F4A33]'
-                                  : 'bg-white text-[#5A6270] border-[#E4DFD3]'
+                                  ? 'bg-[#F59E0B] text-[#0A1310] border-[#F59E0B]'
+                                  : 'bg-[#0D1814] text-[#A1B0A8] border-[#243930]'
                               }`}
                             >
                               {cnt}
@@ -3111,21 +4060,21 @@ export const TashTable: React.FC<TashTableProps> = ({
                           setActiveRoomCode(code);
                         })
                       }
-                      className="w-full py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#be2e17] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
+                      className="min-h-[42px] w-full py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer transition-colors"
                     >
                       {onlineBusy ? 'Creating...' : 'Create Room'}
                     </button>
                   </div>
 
-                  <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
-                    <div className="text-sm font-bold text-[#14181F]">Join Room</div>
+                  <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-3">
+                    <div className="text-sm font-display font-bold text-[#F7F2E7]">Join Room</div>
                     <input
                       type="text"
                       maxLength={8}
                       value={joinCodeInput}
                       onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                       placeholder="ROOM CODE"
-                      className="w-full bg-white border border-[#E4DFD3] rounded-lg px-3 py-2 text-sm font-mono-num uppercase tracking-wider text-[#14181F] focus:outline-none focus:border-[#0F4A33]"
+                      className="w-full bg-[#0D1814] border border-[#243930] rounded-xl px-3 py-2 text-sm font-mono-num uppercase tracking-wider text-[#F7F2E7] placeholder:text-[#6E8077] focus:outline-none focus:border-[#F59E0B]"
                     />
                     <button
                       type="button"
@@ -3146,7 +4095,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                           setActiveRoomCode(code);
                         })
                       }
-                      className="w-full py-2.5 rounded-lg bg-[#0F4A33] hover:bg-[#0c3c29] disabled:opacity-45 text-white text-sm font-semibold cursor-pointer"
+                      className="min-h-[42px] w-full py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-45 text-[#0A1310] text-sm font-bold cursor-pointer transition-colors"
                     >
                       {onlineBusy ? 'Joining...' : 'Join Room'}
                     </button>
@@ -3154,10 +4103,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                 </div>
 
                 {/* Friends & Requests Management */}
-                <div className="bg-[#FAF9F5] border border-[#E4DFD3] rounded-xl p-4 space-y-3">
+                <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-[#14181F] flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-[#0F4A33]" />
+                    <span className="text-sm font-bold text-[#F7F2E7] flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-[#F59E0B]" />
                       <span>Friends ({acceptedFriends.length})</span>
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -3167,13 +4116,13 @@ export const TashTable: React.FC<TashTableProps> = ({
                         value={friendIdInput}
                         onChange={(e) => setFriendIdInput(e.target.value)}
                         placeholder="Friend ID (mb_...)"
-                        className="w-36 bg-white border border-[#E4DFD3] rounded-lg px-2.5 py-1 text-xs font-mono-num text-[#14181F] focus:outline-none focus:border-[#0F4A33]"
+                        className="w-36 bg-[#0D1814] border border-[#243930] rounded-lg px-2.5 py-1.5 text-xs font-mono-num text-[#F7F2E7] placeholder:text-[#6E8077] focus:outline-none focus:border-[#F59E0B]"
                       />
                       <button
                         type="button"
                         disabled={friendActionBusy === 'by_id' || !friendIdInput.trim()}
                         onClick={() => void handleAddFriendById()}
-                        className="px-2.5 py-1 rounded-lg bg-[#0F4A33] hover:bg-[#0c3c29] disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-45 text-[#0A1310] text-xs font-bold cursor-pointer"
                       >
                         Add
                       </button>
@@ -3181,7 +4130,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                   </div>
 
                   {friendStatusMsg && (
-                    <div className="text-xs font-medium text-[#0F4A33]">{friendStatusMsg}</div>
+                    <div className="text-xs font-medium text-[#FDE68A]">{friendStatusMsg}</div>
                   )}
 
                   {incomingFriendRequests.length > 0 && (
@@ -3189,10 +4138,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                       {incomingFriendRequests.map((req) => (
                         <div
                           key={req.id}
-                          className="bg-white border border-[#F59E0B]/50 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          className="bg-[#0D1814] border border-[#F59E0B]/45 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs"
                         >
-                          <span>
-                            <span className="font-bold text-[#14181F]">{req.friendName}</span> sent a
+                          <span className="text-[#CBD5CF]">
+                            <span className="font-bold text-[#F7F2E7]">{req.friendName}</span> sent a
                             friend request
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -3200,7 +4149,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                               type="button"
                               disabled={friendActionBusy === req.id}
                               onClick={() => void onAcceptFriendRequest(req.id)}
-                              className="px-2.5 py-1 rounded bg-[#0F4A33] text-white font-semibold cursor-pointer"
+                              className="px-2.5 py-1 rounded bg-[#F59E0B] hover:bg-[#D97706] text-[#0A1310] font-bold cursor-pointer"
                             >
                               Accept
                             </button>
@@ -3208,7 +4157,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                               type="button"
                               disabled={friendActionBusy === req.id}
                               onClick={() => void onRemoveFriendship(req.id)}
-                              className="p-1 rounded bg-[#F6F4EE] text-[#5A6270] cursor-pointer"
+                              className="p-1 rounded bg-[#162620] text-[#A1B0A8] hover:text-[#F7F2E7] cursor-pointer"
                               aria-label="Decline Request"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -3220,7 +4169,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                   )}
 
                   {acceptedFriends.length === 0 ? (
-                    <p className="text-xs text-[#5A6270]">
+                    <p className="text-xs text-[#A1B0A8]">
                       Add friends using their Player ID, from the Ranks tab, or inside an Online room so you can invite them directly without typing room codes.
                     </p>
                   ) : (
@@ -3228,10 +4177,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                       {acceptedFriends.map((f) => (
                         <span
                           key={f.id}
-                          className="inline-flex items-center gap-1.5 bg-white border border-[#E4DFD3] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#14181F]"
+                          className="inline-flex items-center gap-1.5 bg-[#0D1814] border border-[#243930] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#F7F2E7]"
                         >
                           <span>{f.friendName}</span>
-                          <span className="font-mono-num text-[10px] text-[#5A6270]">
+                          <span className="font-mono-num text-[10px] text-[#A1B0A8]">
                             ({f.friendUid.slice(-4)})
                           </span>
                         </span>
@@ -3243,12 +4192,12 @@ export const TashTable: React.FC<TashTableProps> = ({
             )}
           </div>
 
-          <div className="pt-3 flex flex-wrap items-center gap-2.5 border-t border-[#F0ECE2]">
+          <div className="pt-4 flex flex-wrap items-center gap-3 border-t border-[#243930]">
             {category !== 'online' && totalMyCards > 0 && (
               <button
                 type="button"
                 onClick={startOfflineMatch}
-                className="flex-1 sm:flex-none px-5 py-3 rounded-xl bg-[#D9381E] hover:bg-[#be2e17] text-white font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="min-h-[48px] flex-1 sm:flex-none px-6 py-3 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-lg"
               >
                 <Play className="w-4 h-4" />
                 <span>Play ({totalMyCards})</span>
@@ -3258,10 +4207,10 @@ export const TashTable: React.FC<TashTableProps> = ({
             <button
               type="button"
               onClick={onOpenVillage}
-              className={`flex-1 sm:flex-none px-4 py-3 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              className={`min-h-[48px] flex-1 sm:flex-none px-5 py-3 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                 totalMyCards === 0
-                  ? 'bg-[#D9381E] hover:bg-[#be2e17] text-white'
-                  : 'bg-[#0F4A33] hover:bg-[#0c3c29] text-white'
+                  ? 'bg-[#E03E24] hover:bg-[#C8321A] text-white'
+                  : 'bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-[#FDE68A]'
               }`}
             >
               <Trees className="w-4 h-4 text-[#F59E0B]" />
@@ -3272,30 +4221,35 @@ export const TashTable: React.FC<TashTableProps> = ({
           </div>
         </div>
 
-        {/* Right Side: Emerald Felt Deck (All 21 Real Cards) */}
-        <div className="lg:col-span-5 felt-table border-[6px] border-[#3D2417] rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-4 text-white shadow-xl">
-          <div className="flex items-baseline justify-between">
-            <span className="text-xs font-semibold text-[#FDE68A] uppercase tracking-wider">
-              Your Stack (21 Cards)
-            </span>
-            <span className="font-mono-num text-3xl font-extrabold text-white">
+        {/* Right Side: Royal Emerald Felt Showcase (All 21 Real Cards upright 0deg) */}
+        <div className="lg:col-span-5 felt-table border-[5px] border-[#3B2216] rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-4 text-[#F7F2E7] shadow-2xl">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <span className="text-xs font-semibold text-[#FDE68A] uppercase tracking-wider">
+                Your Stack · 21 Brands
+              </span>
+              <div className="text-xs text-[#CBD5CF] mt-1 font-mono-num">
+                Common {commonCount} · Rare {rareCount}
+              </div>
+            </div>
+            <span className="font-mono-num text-3xl font-extrabold text-[#F59E0B]">
               {totalMyCards}
             </span>
           </div>
 
-          <div className="flex items-center justify-center py-2 gap-3">
-            <MatchboxCard brand="nandi_red" size="sm" />
-            <MatchboxCard brand="maa_safety" size="sm" />
-            <MatchboxCard brand="coolie_blue" size="sm" />
+          <div className="flex items-center justify-center py-2 gap-3.5">
+            {topShowcaseBrands.map((b) => (
+              <MatchboxCard key={b.id} brand={b.id} size="sm" />
+            ))}
           </div>
 
           <div className="grid grid-cols-3 gap-1.5 text-[11px] max-h-56 overflow-y-auto pr-1">
             {MATCHBOX_BRANDS.map((b) => (
               <div
                 key={b.id}
-                className="bg-black/25 border border-white/10 rounded-lg px-2 py-1.5 flex items-center justify-between gap-1"
+                className="bg-[#0B1712]/55 border border-[#243930]/80 rounded-lg px-2 py-1.5 flex items-center justify-between gap-1"
               >
-                <span className="text-white/85 truncate">{b.name}</span>
+                <span className="text-[#E5ECE8] truncate">{b.name}</span>
                 <span className="font-mono-num font-bold text-[#FDE68A]">
                   {inventory[b.id] || 0}
                 </span>
@@ -3306,7 +4260,7 @@ export const TashTable: React.FC<TashTableProps> = ({
           <button
             type="button"
             onClick={onOpenVillage}
-            className="w-full py-2.5 rounded-xl bg-black/30 hover:bg-black/45 border border-white/15 text-xs font-semibold text-[#FDE68A] cursor-pointer transition-colors"
+            className="min-h-[44px] w-full py-2.5 rounded-xl bg-[#0B1712]/65 hover:bg-[#0B1712]/85 border border-[#F59E0B]/35 text-xs font-semibold text-[#FDE68A] cursor-pointer transition-colors"
           >
             Go for Card Search in Village &rarr;
           </button>
@@ -3320,14 +4274,14 @@ export const TashTable: React.FC<TashTableProps> = ({
       {(!isOnlinePlaying || onlineRoom?.status === 'lobby') && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           {!isOnlinePlaying && localStatus === 'setup' ? (
-            <div className="grid grid-cols-3 sm:inline-grid gap-1 p-1 bg-white border border-[#E4DFD3] rounded-xl shadow-xs">
+            <div className="club-panel grid grid-cols-3 sm:inline-grid gap-1 p-1 rounded-xl shadow-sm">
               <button
                 type="button"
                 onClick={() => setCategory('bots')}
-                className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[42px] px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   category === 'bots'
-                    ? 'bg-[#D9381E] text-white'
-                    : 'text-[#5A6270] hover:text-[#14181F]'
+                    ? 'bg-[#E03E24] text-white'
+                    : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                 }`}
               >
                 <Bot className="w-4 h-4 shrink-0" />
@@ -3336,10 +4290,10 @@ export const TashTable: React.FC<TashTableProps> = ({
               <button
                 type="button"
                 onClick={() => setCategory('local')}
-                className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[42px] px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   category === 'local'
-                    ? 'bg-[#D9381E] text-white'
-                    : 'text-[#5A6270] hover:text-[#14181F]'
+                    ? 'bg-[#E03E24] text-white'
+                    : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                 }`}
               >
                 <Users className="w-4 h-4 shrink-0" />
@@ -3348,10 +4302,10 @@ export const TashTable: React.FC<TashTableProps> = ({
               <button
                 type="button"
                 onClick={() => setCategory('online')}
-                className={`px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[42px] px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   category === 'online'
-                    ? 'bg-[#D9381E] text-white'
-                    : 'text-[#5A6270] hover:text-[#14181F]'
+                    ? 'bg-[#E03E24] text-white'
+                    : 'text-[#A1B0A8] hover:text-[#F7F2E7]'
                 }`}
               >
                 <Wifi className="w-4 h-4 shrink-0" />
@@ -3362,58 +4316,133 @@ export const TashTable: React.FC<TashTableProps> = ({
             <div />
           )}
 
-          {/* Direct Inline Player Name Editor */}
-          <div className="bg-white border border-[#E4DFD3] rounded-xl px-3 py-1.5 flex items-center gap-2 shadow-xs">
-            {editingName ? (
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') saveEditedName();
-                    if (e.key === 'Escape') {
+          {/* Rules button & Direct Inline Player Name Editor */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRulesModal(true)}
+              className="min-h-[42px] club-panel hover:border-[#F59E0B]/50 rounded-xl px-3 py-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A] cursor-pointer transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#F59E0B]" />
+              <span>Rules</span>
+            </button>
+
+            <div className="min-h-[42px] club-panel rounded-xl px-3 py-1.5 flex items-center gap-2 shadow-sm">
+              {editingName ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') saveEditedName();
+                      if (e.key === 'Escape') {
+                        setDraftName(playerName);
+                        setEditingName(false);
+                      }
+                    }}
+                    autoFocus
+                    className="w-32 sm:w-40 bg-[#0D1814] border border-[#F59E0B] rounded-md px-2 py-1 text-xs font-semibold text-[#F7F2E7] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={saveEditedName}
+                    className="p-1 rounded-md bg-[#F59E0B] text-[#0A1310] cursor-pointer"
+                    aria-label="Save Name"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <span className="text-xs text-[#A1B0A8]">Name:</span>
+                  <span className="text-xs font-bold text-[#F7F2E7] max-w-[130px] truncate">
+                    {playerName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setDraftName(playerName);
-                      setEditingName(false);
-                    }
-                  }}
-                  autoFocus
-                  className="w-32 sm:w-40 bg-[#FAF9F5] border border-[#D9381E] rounded-md px-2 py-1 text-xs font-semibold text-[#14181F] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={saveEditedName}
-                  className="p-1 rounded-md bg-[#D9381E] text-white cursor-pointer"
-                  aria-label="Save Name"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <>
-                <span className="text-xs text-[#5A6270]">Name:</span>
-                <span className="text-xs font-bold text-[#14181F] max-w-[130px] truncate">
-                  {playerName}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftName(playerName);
-                    setEditingName(true);
-                  }}
-                  className="p-1 rounded-md text-[#5A6270] hover:text-[#14181F] hover:bg-[#F6F4EE] cursor-pointer"
-                  aria-label="Edit Player Name"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
+                      setEditingName(true);
+                    }}
+                    className="p-1 rounded-md text-[#A1B0A8] hover:text-[#FDE68A] hover:bg-[#162620] cursor-pointer transition-colors"
+                    aria-label="Edit Player Name"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       {renderPlayableTable()}
+
+      {/* Game Rules Modal */}
+      {showRulesModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+          onClick={() => setShowRulesModal(false)}
+        >
+          <div
+            className="w-full max-w-lg club-panel rounded-2xl p-6 space-y-4 shadow-2xl border border-[#2E483D]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl font-display font-bold text-[#FDE68A]">
+                How to Play Matchbox Deck
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowRulesModal(false)}
+                className="p-1.5 rounded-lg bg-[#162620] text-[#A1B0A8] hover:text-[#F7F2E7] cursor-pointer"
+                aria-label="Close Rules"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-sm text-[#CBD5CF]">
+              <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-1">
+                <div className="font-display font-bold text-[#F7F2E7]">
+                  1. Classic Match-to-Win
+                </div>
+                <p className="text-xs text-[#A1B0A8] leading-relaxed">
+                  Players take turns throwing cards onto the center pile (and can Mixup their own deck anytime). Match the top brand to sweep the pile! If everyone runs out of cards with a pile left, the top-card holder triggers a Tera/Mera Decider round to settle who wins the stack.
+                </p>
+              </div>
+
+              <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-1">
+                <div className="font-display font-bold text-[#F7F2E7]">
+                  2. Memory Guess Mode
+                </div>
+                <p className="text-xs text-[#A1B0A8] leading-relaxed">
+                  Each player puts equal cards face-up on the board. Study their spots before they flip face-down in place. One player taps a hidden card to ask — if the opponent guesses the right brand, they keep it; otherwise the asker wins it!
+                </p>
+              </div>
+
+              <div className="bg-[#162620] border border-[#243930] rounded-xl p-4 space-y-1">
+                <div className="font-display font-bold text-[#F7F2E7]">
+                  3. 3D Village Search
+                </div>
+                <p className="text-xs text-[#A1B0A8] leading-relaxed">
+                  Running low on cards? Explore Clock Tower &amp; New Peak in 3D with Hero, Suneo, Baby, or Tobot Z to collect real rare &amp; common matchbox cards back into your deck.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowRulesModal(false)}
+              className="w-full min-h-[44px] rounded-xl bg-[#E03E24] hover:bg-[#C8321A] text-white font-display font-bold text-sm cursor-pointer transition-colors"
+            >
+              Got It — Back to Table
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

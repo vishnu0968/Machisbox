@@ -46,9 +46,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
-          globIgnores: ['assets/aistudio/**'],
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,webp,svg,woff,woff2}'],
+          globIgnores: ['assets/aistudio/Screenshot_*'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
           runtimeCaching: [
             {
@@ -115,11 +115,6 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-          // Strip raw uploaded source photos from dist so production/APK only bundles optimized /assets/cards/*.jpg
-          const distAiStudio = path.resolve(distDir, 'assets/aistudio');
-          if (fs.existsSync(distAiStudio)) {
-            fs.rmSync(distAiStudio, {recursive: true, force: true});
           }
         },
       },

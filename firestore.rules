@@ -151,18 +151,44 @@ service cloud.firestore {
         && ms.scores is map && ms.scores.keys().size() <= 4;
     }
 
+    function isValidDeciderState(ds) {
+      return ds is map
+        && ds.keys().hasAll([
+          'phase', 'holderId', 'holderName', 'chooserId', 'chooserName',
+          'stack', 'targetUid', 'targetBrand', 'hasDuplicateBrand',
+          'starterSide', 'winnerId', 'winnerName'
+        ])
+        && ds.keys().hasOnly([
+          'phase', 'holderId', 'holderName', 'chooserId', 'chooserName',
+          'stack', 'targetUid', 'targetBrand', 'hasDuplicateBrand',
+          'starterSide', 'winnerId', 'winnerName'
+        ])
+        && ds.phase in ['choose_card', 'arrange', 'choose_starter', 'dealing', 'resolved']
+        && isValidId(ds.holderId)
+        && ds.holderName is string && ds.holderName.size() >= 1 && ds.holderName.size() <= 40
+        && isValidId(ds.chooserId)
+        && ds.chooserName is string && ds.chooserName.size() >= 1 && ds.chooserName.size() <= 40
+        && ds.stack is list && ds.stack.size() >= 2 && ds.stack.size() <= 400 && ds.stack[0] is map
+        && (ds.targetUid == null || (ds.targetUid is string && ds.targetUid.size() >= 1 && ds.targetUid.size() <= 64))
+        && (ds.targetBrand == null || isValidBrand(ds.targetBrand))
+        && ds.hasDuplicateBrand is bool
+        && (ds.starterSide == null || ds.starterSide in ['chooser', 'holder'])
+        && (ds.winnerId == null || isValidId(ds.winnerId))
+        && (ds.winnerName == null || (ds.winnerName is string && ds.winnerName.size() <= 40));
+    }
+
     function isValidRoom(data, roomCode) {
       return data.keys().hasAll([
           'code', 'hostId', 'status', 'ruleMode', 'cardsPerPlayer', 'playerIds',
           'players', 'currentTurnIndex', 'centerPile', 'matchWindowActive',
-          'matchBrand', 'memoryState', 'lastEvent', 'winnerId', 'winnerName',
-          'createdAt', 'updatedAt'
+          'matchBrand', 'memoryState', 'deciderState', 'lastEvent', 'winnerId',
+          'winnerName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'code', 'hostId', 'status', 'ruleMode', 'cardsPerPlayer', 'playerIds',
           'players', 'currentTurnIndex', 'centerPile', 'matchWindowActive',
-          'matchBrand', 'memoryState', 'lastEvent', 'winnerId', 'winnerName',
-          'createdAt', 'updatedAt'
+          'matchBrand', 'memoryState', 'deciderState', 'lastEvent', 'winnerId',
+          'winnerName', 'createdAt', 'updatedAt'
         ])
         && data.code is string
         && data.code == roomCode
@@ -193,6 +219,7 @@ service cloud.firestore {
         && data.matchWindowActive is bool
         && (data.matchBrand == null || isValidBrand(data.matchBrand))
         && (data.memoryState == null || isValidMemoryState(data.memoryState))
+        && (data.deciderState == null || isValidDeciderState(data.deciderState))
         && (
           data.lastEvent == null || (
             data.lastEvent is map
@@ -344,7 +371,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'ruleMode', 'cardsPerPlayer', 'status', 'players', 'currentTurnIndex',
               'centerPile', 'matchWindowActive', 'matchBrand', 'memoryState',
-              'lastEvent', 'winnerId', 'winnerName', 'updatedAt'
+              'deciderState', 'lastEvent', 'winnerId', 'winnerName', 'updatedAt'
             ])
           )
           // Action 3: Seated member leaves lobby, reconnects, updates name, or syncs deck in lobby
@@ -363,8 +390,8 @@ service cloud.firestore {
             && incoming().cardsPerPlayer == existing().cardsPerPlayer
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'players', 'currentTurnIndex', 'centerPile',
-              'matchWindowActive', 'matchBrand', 'memoryState', 'lastEvent',
-              'winnerId', 'winnerName', 'updatedAt'
+              'matchWindowActive', 'matchBrand', 'memoryState', 'deciderState',
+              'lastEvent', 'winnerId', 'winnerName', 'updatedAt'
             ])
           )
         );

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Gamepad2,
@@ -36,9 +36,12 @@ import {
 } from './shared/matchbox';
 import { TashTable } from './components/TashTable';
 import { preloadAllMatchboxCards } from './components/MatchboxCard';
-import { VillageSearch3D } from './components/VillageSearch3D';
 import { CollectionView } from './components/CollectionView';
 import { LeaderboardView } from './components/LeaderboardView';
+
+const VillageSearch3D = React.lazy(() =>
+  import('./components/VillageSearch3D').then((m) => ({ default: m.VillageSearch3D })),
+);
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -307,24 +310,82 @@ function MainApp() {
   const totalCards = useMemo(() => countInventory(profile.inventory), [profile.inventory]);
 
   return (
-    <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[#F6F4EE] text-[#14181F] flex flex-col">
-      {/* Compact Game Header (56px) */}
-      <header className="h-14 border-b border-[#E4DFD3] bg-white px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+    <div className="min-h-dvh w-full max-w-full overflow-x-hidden club-backdrop text-[#F7F2E7] flex flex-col">
+      {/* Unified Top Bar: 3-Zone Desktop Contract + Compact 48px Mobile Header */}
+      <header className="h-12 md:h-16 border-b border-[#243930] bg-[#0D1814]/92 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 md:gap-8 sticky top-0 z-30">
+        {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={() => navigateTo('table')}
-          className="text-lg font-display font-extrabold tracking-tight text-[#14181F] whitespace-nowrap shrink-0 cursor-pointer"
+          className="text-base md:text-xl font-display font-extrabold tracking-tight text-[#F7F2E7] hover:text-[#FDE68A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           Matchbox Deck
         </button>
 
+        {/* Zone 2: Clean Single-Line Text Navigation (Desktop) */}
+        <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-7 h-full">
+          <button
+            type="button"
+            onClick={() => navigateTo('table')}
+            className={`relative h-full px-1 text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'table'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
+            }`}
+          >
+            <span>Play</span>
+            {incomingFriendRequests.length + incomingInvites.length > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#E03E24] text-white text-[10px] font-mono-num font-bold flex items-center justify-center leading-none">
+                {incomingFriendRequests.length + incomingInvites.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('village')}
+            className={`h-full px-1 text-sm font-semibold flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'village'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
+            }`}
+          >
+            <span>Village</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('collection')}
+            className={`h-full px-1 text-sm font-semibold flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'collection'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
+            }`}
+          >
+            <span>Deck</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('leaderboard')}
+            className={`h-full px-1 text-sm font-semibold flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              view === 'leaderboard'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
+            }`}
+          >
+            <span>Ranks</span>
+          </button>
+        </nav>
+
+        {/* Zone 3: Player Action Cluster */}
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton />
 
           <button
             type="button"
             onClick={handleToggleMute}
-            className="p-2 rounded-lg bg-[#F6F4EE] hover:bg-[#EAE5D9] text-[#5A6270] hover:text-[#14181F] transition-colors cursor-pointer"
+            className="min-h-[36px] min-w-[36px] md:min-h-[40px] md:min-w-[40px] flex items-center justify-center rounded-lg bg-[#162620] border border-[#243930] hover:border-[#39584B] text-[#A1B0A8] hover:text-[#F7F2E7] transition-colors cursor-pointer"
             aria-label={muted ? 'Unmute Sound' : 'Mute Sound'}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -334,23 +395,34 @@ function MainApp() {
             type="button"
             onClick={() => navigateTo('collection')}
             title={`Player ID: ${profile.uid}`}
-            className="px-3 py-1.5 rounded-lg bg-[#FAF9F5] border border-[#E4DFD3] hover:border-[#C9C1B0] text-xs font-semibold text-[#14181F] whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2"
+            className="min-h-[36px] md:min-h-[40px] px-3 py-1.5 rounded-lg bg-[#162620] border border-[#243930] hover:border-[#F59E0B]/60 text-xs font-semibold text-[#F7F2E7] whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2 transition-colors"
           >
-            <span className="font-mono-num text-[#0F4A33] font-bold">{totalCards}</span>
-            <span className="text-[#14181F] truncate max-w-[90px]">{profile.displayName}</span>
+            <span className="font-mono-num text-[#F59E0B] font-bold">{totalCards}</span>
+            <span className="text-[#2E483D]" aria-hidden="true">·</span>
+            <span className="text-[#F7F2E7] truncate max-w-[88px] sm:max-w-[120px]">
+              {profile.displayName}
+            </span>
           </button>
         </div>
       </header>
 
       {/* Main Content */}
       {view === 'village' ? (
-        <VillageSearch3D
-          totalCards={totalCards}
-          onCollectCard={handleCollectVillageCard}
-          onExit={() => navigateTo('table')}
-        />
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center bg-[#0A1310] text-[#FDE68A] text-sm font-semibold">
+              Loading 3D Village...
+            </div>
+          }
+        >
+          <VillageSearch3D
+            totalCards={totalCards}
+            onCollectCard={handleCollectVillageCard}
+            onExit={() => navigateTo('table')}
+          />
+        </Suspense>
       ) : (
-        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-24 space-y-4">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-20 md:pb-10 space-y-5">
           {/* Live Room Invites & Friend Request Alerts */}
           {!onlineMatchActive &&
             (incomingInvites.length > 0 || incomingFriendRequests.length > 0) && (
@@ -358,17 +430,17 @@ function MainApp() {
                 {incomingInvites.map((invite) => (
                   <div
                     key={invite.id}
-                    className="bg-[#0F4A33] text-white border border-[#F59E0B]/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+                    className="bg-[#152B22] text-[#F7F2E7] border border-[#F59E0B]/55 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md"
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-3">
                       <Wifi className="w-4 h-4 text-[#F59E0B] shrink-0" />
                       <div className="text-sm">
-                        <span className="font-bold text-[#FDE68A]">{invite.fromName}</span> invited you to play{' '}
-                        <span className="font-semibold">
+                        <span className="font-bold text-[#FDE68A]">{invite.fromName}</span> invited you to{' '}
+                        <span className="font-semibold text-white">
                           {invite.ruleMode === 'memory' ? 'Memory Guess' : 'Classic Match'}
                         </span>{' '}
-                        <span className="font-mono-num text-xs text-white/80">
-                          (Room {invite.roomCode})
+                        <span className="font-mono-num text-xs text-[#A1B0A8]">
+                          · Room {invite.roomCode}
                         </span>
                       </div>
                     </div>
@@ -377,7 +449,7 @@ function MainApp() {
                         type="button"
                         disabled={socialBusyId === invite.id}
                         onClick={() => void handleJoinFromInvite(invite)}
-                        className="px-3.5 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#d97706] text-[#14181F] text-xs font-bold cursor-pointer"
+                        className="min-h-[40px] px-4 py-2 rounded-lg bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0A1310] text-xs font-bold cursor-pointer whitespace-nowrap"
                       >
                         Accept &amp; Join
                       </button>
@@ -385,7 +457,7 @@ function MainApp() {
                         type="button"
                         disabled={socialBusyId === invite.id}
                         onClick={() => void handleDeclineInvite(invite.id)}
-                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
                         aria-label="Decline Invite"
                       >
                         <X className="w-4 h-4" />
@@ -397,12 +469,12 @@ function MainApp() {
                 {incomingFriendRequests.map((req) => (
                   <div
                     key={req.id}
-                    className="bg-white border border-[#E4DFD3] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs"
+                    className="club-panel rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2.5 text-sm">
-                      <UserPlus className="w-4 h-4 text-[#D9381E] shrink-0" />
+                      <UserPlus className="w-4 h-4 text-[#F59E0B] shrink-0" />
                       <span>
-                        <span className="font-bold text-[#14181F]">{req.friendName}</span> sent you a friend request
+                        <span className="font-bold text-[#F7F2E7]">{req.friendName}</span> sent you a friend request
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -410,7 +482,7 @@ function MainApp() {
                         type="button"
                         disabled={socialBusyId === req.id}
                         onClick={() => void handleAcceptFriend(req.id)}
-                        className="px-3 py-1.5 rounded-lg bg-[#0F4A33] hover:bg-[#0c3c29] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803d] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>Accept</span>
@@ -419,7 +491,7 @@ function MainApp() {
                         type="button"
                         disabled={socialBusyId === req.id}
                         onClick={() => void handleRemoveFriend(req.id)}
-                        className="px-3 py-1.5 rounded-lg bg-[#F6F4EE] hover:bg-[#EAE5D9] text-[#5A6270] text-xs font-semibold cursor-pointer"
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#192B24] hover:bg-[#223830] text-[#A1B0A8] text-xs font-semibold cursor-pointer"
                       >
                         Decline
                       </button>
@@ -479,25 +551,25 @@ function MainApp() {
         </main>
       )}
 
-      {/* Fixed Bottom Navigation Bar (64px) */}
+      {/* Mobile Thumb-Zone Bottom Tab Bar (Hidden on Desktop where Top Nav handles navigation) */}
       <OfflineIndicator />
       <nav
-        aria-label="Bottom Navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-white border-t border-[#E4DFD3]"
+        aria-label="Mobile Navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-15 bg-[#0D1814]/95 backdrop-blur-md border-t border-[#243930]"
       >
-        <div className="max-w-2xl mx-auto h-full grid grid-cols-4">
+        <div className="max-w-lg mx-auto h-full grid grid-cols-4">
           <button
             type="button"
             onClick={() => navigateTo('table')}
             className={`relative flex flex-col items-center justify-center gap-1 border-t-2 transition-colors cursor-pointer ${
               view === 'table'
-                ? 'border-[#D9381E] text-[#D9381E]'
-                : 'border-transparent text-[#5A6270] hover:text-[#14181F]'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
             }`}
           >
             <Gamepad2 className="w-5 h-5" />
             {(incomingFriendRequests.length + incomingInvites.length) > 0 && (
-              <span className="absolute top-1.5 right-[calc(50%-20px)] min-w-[16px] h-4 px-1 rounded-full bg-[#D9381E] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+              <span className="absolute top-1.5 right-[calc(50%-20px)] min-w-[16px] h-4 px-1 rounded-full bg-[#E03E24] text-white text-[10px] font-bold flex items-center justify-center leading-none">
                 {incomingFriendRequests.length + incomingInvites.length}
               </span>
             )}
@@ -509,8 +581,8 @@ function MainApp() {
             onClick={() => navigateTo('village')}
             className={`flex flex-col items-center justify-center gap-1 border-t-2 transition-colors cursor-pointer ${
               view === 'village'
-                ? 'border-[#D9381E] text-[#D9381E]'
-                : 'border-transparent text-[#5A6270] hover:text-[#14181F]'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
             }`}
           >
             <Trees className="w-5 h-5" />
@@ -522,8 +594,8 @@ function MainApp() {
             onClick={() => navigateTo('collection')}
             className={`flex flex-col items-center justify-center gap-1 border-t-2 transition-colors cursor-pointer ${
               view === 'collection'
-                ? 'border-[#D9381E] text-[#D9381E]'
-                : 'border-transparent text-[#5A6270] hover:text-[#14181F]'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
             }`}
           >
             <LayoutGrid className="w-5 h-5" />
@@ -535,8 +607,8 @@ function MainApp() {
             onClick={() => navigateTo('leaderboard')}
             className={`flex flex-col items-center justify-center gap-1 border-t-2 transition-colors cursor-pointer ${
               view === 'leaderboard'
-                ? 'border-[#D9381E] text-[#D9381E]'
-                : 'border-transparent text-[#5A6270] hover:text-[#14181F]'
+                ? 'border-[#F59E0B] text-[#FDE68A]'
+                : 'border-transparent text-[#A1B0A8] hover:text-[#F7F2E7]'
             }`}
           >
             <Trophy className="w-5 h-5" />

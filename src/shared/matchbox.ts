@@ -40,7 +40,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Nandi Red',
     label: 'Super Deluxe',
     tagline: 'ARCHANA MATCH',
-    image: '/assets/cards/nandi_red.jpg',
+    image: '/assets/cards/nandi_red.webp',
     primary: '#B91C1C',
     secondary: '#FDE047',
     accent: '#7F1D1D',
@@ -51,7 +51,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Nandi Gold',
     label: 'Nandi Heritage',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/nandi_yellow.jpg',
+    image: '/assets/cards/nandi_yellow.webp',
     primary: '#CA8A04',
     secondary: '#DC2626',
     accent: '#FEF08A',
@@ -62,7 +62,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Ice Cream Blue',
     label: 'Deluxe Matches',
     tagline: 'CLASSIC BLUE',
-    image: '/assets/cards/ice_cream_blue.jpg',
+    image: '/assets/cards/ice_cream_blue.webp',
     primary: '#1E3A8A',
     secondary: '#F8FAFC',
     accent: '#D97706',
@@ -73,7 +73,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Ice Cream Flame',
     label: 'Kalugumalai',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/ice_cream_orange.jpg',
+    image: '/assets/cards/ice_cream_orange.webp',
     primary: '#EA580C',
     secondary: '#1E1B4B',
     accent: '#FED7AA',
@@ -84,7 +84,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Patang',
     label: 'Kite Classic',
     tagline: 'HERITAGE PRINT',
-    image: '/assets/cards/patang_kite.jpg',
+    image: '/assets/cards/patang_kite.webp',
     primary: '#B45309',
     secondary: '#FEF08A',
     accent: '#DC2626',
@@ -95,7 +95,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Vijay Red',
     label: 'RCJ Duck',
     tagline: 'ARUN MATCH',
-    image: '/assets/cards/vijay_red.jpg',
+    image: '/assets/cards/vijay_red.webp',
     primary: '#DC2626',
     secondary: '#FEF08A',
     accent: '#0F766E',
@@ -106,7 +106,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Vijay Original',
     label: 'Original Duck',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/vijay_white.jpg',
+    image: '/assets/cards/vijay_white.webp',
     primary: '#15803D',
     secondary: '#F8FAFC',
     accent: '#DC2626',
@@ -117,7 +117,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Ginni Murga',
     label: 'Yellow Bird',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/ginni_murga.jpg',
+    image: '/assets/cards/ginni_murga.webp',
     primary: '#EAB308',
     secondary: '#DC2626',
     accent: '#1E293B',
@@ -128,7 +128,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Ginni Skier',
     label: 'Snow Mountain',
     tagline: 'RAJANS MATCH',
-    image: '/assets/cards/ginni_skier.jpg',
+    image: '/assets/cards/ginni_skier.webp',
     primary: '#0284C7',
     secondary: '#FDE047',
     accent: '#15803D',
@@ -141,7 +141,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Maa',
     label: 'Mother Heart',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/maa_safety.jpg',
+    image: '/assets/cards/maa_safety.webp',
     primary: '#18181B',
     secondary: '#EC4899',
     accent: '#F4F4F5',
@@ -152,7 +152,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Cycle',
     label: 'Karthik Classic',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/cycle_green.jpg',
+    image: '/assets/cards/cycle_green.webp',
     primary: '#15803D',
     secondary: '#FACC15',
     accent: '#1E293B',
@@ -163,7 +163,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Coolie Blue',
     label: 'Bada Size',
     tagline: 'DELUXE MATCHES',
-    image: '/assets/cards/coolie_blue.jpg',
+    image: '/assets/cards/coolie_blue.webp',
     primary: '#0284C7',
     secondary: '#FDE047',
     accent: '#DC2626',
@@ -174,7 +174,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Fortune',
     label: 'Extra Safe',
     tagline: 'KOVILPATTI',
-    image: '/assets/cards/fortune_extra.jpg',
+    image: '/assets/cards/fortune_extra.webp',
     primary: '#DC2626',
     secondary: '#15803D',
     accent: '#FACC15',
@@ -185,7 +185,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Naya Vijay Raj',
     label: 'Royal Duck',
     tagline: 'KODUKOTA',
-    image: '/assets/cards/vijay_raj.jpg',
+    image: '/assets/cards/vijay_raj.webp',
     primary: '#1D4ED8',
     secondary: '#EF4444',
     accent: '#FDE047',
@@ -196,7 +196,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Asvam Deluxe',
     label: 'Three Stallions',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/asvam_horses.jpg',
+    image: '/assets/cards/asvam_horses.webp',
     primary: '#0369A1',
     secondary: '#FACC15',
     accent: '#F8FAFC',
@@ -207,7 +207,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Juice',
     label: 'Berry Sundae',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/juice_berry.jpg',
+    image: '/assets/cards/juice_berry.webp',
     primary: '#2563EB',
     secondary: '#EF4444',
     accent: '#FACC15',
@@ -218,7 +218,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Coolie Gold',
     label: 'Kalugumalai',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/coolie_yellow.jpg',
+    image: '/assets/cards/coolie_yellow.webp',
     primary: '#CA8A04',
     secondary: '#1E3A8A',
     accent: '#F8FAFC',
@@ -229,7 +229,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Special Flame',
     label: '35 Sticks',
     tagline: 'DHANALAKSHMI',
-    image: '/assets/cards/special_flame.jpg',
+    image: '/assets/cards/special_flame.webp',
     primary: '#EAB308',
     secondary: '#DC2626',
     accent: '#18181B',
@@ -240,7 +240,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'New Deep',
     label: 'Golden Diya',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/deep_diya.jpg',
+    image: '/assets/cards/deep_diya.webp',
     primary: '#B91C1C',
     secondary: '#FDE047',
     accent: '#F8FAFC',
@@ -251,7 +251,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Kitchen Lites',
     label: 'Bilal Premium',
     tagline: 'ISO CERTIFIED',
-    image: '/assets/cards/bilal_kitchen.jpg',
+    image: '/assets/cards/bilal_kitchen.webp',
     primary: '#CA8A04',
     secondary: '#DC2626',
     accent: '#18181B',
@@ -262,7 +262,7 @@ export const MATCHBOX_BRANDS: MatchboxBrand[] = [
     name: 'Mechanic',
     label: 'Rajans Steel',
     tagline: 'SAFETY MATCHES',
-    image: '/assets/cards/mechanic_wrench.jpg',
+    image: '/assets/cards/mechanic_wrench.webp',
     primary: '#166534',
     secondary: '#FACC15',
     accent: '#DC2626',
@@ -437,6 +437,34 @@ export interface MemoryGameState {
   scores: Record<string, number>;
 }
 
+export interface DeciderCard {
+  uid: string;
+  brand: MatchboxBrandId;
+  isTarget: boolean;
+}
+
+export type DeciderPhase =
+  | 'choose_card'
+  | 'arrange'
+  | 'choose_starter'
+  | 'dealing'
+  | 'resolved';
+
+export interface DeciderGameState {
+  phase: DeciderPhase;
+  holderId: string;
+  holderName: string;
+  chooserId: string;
+  chooserName: string;
+  stack: DeciderCard[];
+  targetUid: string | null;
+  targetBrand: MatchboxBrandId | null;
+  hasDuplicateBrand: boolean;
+  starterSide: 'chooser' | 'holder' | null;
+  winnerId: string | null;
+  winnerName: string | null;
+}
+
 export interface RoomPlayer {
   id: string;
   name: string;
@@ -481,6 +509,7 @@ export interface PublicRoomState {
   matchWindowActive: boolean;
   matchBrand: MatchboxBrandId | null;
   memoryState: MemoryGameState | null;
+  deciderState: DeciderGameState | null;
   lastEvent: RoomEventBanner | null;
   winnerId: string | null;
   winnerName: string | null;

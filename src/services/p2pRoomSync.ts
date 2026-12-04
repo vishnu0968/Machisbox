@@ -7,6 +7,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import type {
+  DeciderGameState,
   MatchboxBrandId,
   MemoryGameState,
   PlayedCardEntry,
@@ -37,6 +38,7 @@ export interface RoomDocState {
   matchWindowActive: boolean;
   matchBrand: MatchboxBrandId | null;
   memoryState: MemoryGameState | null;
+  deciderState: DeciderGameState | null;
   lastEvent: RoomEventBanner | null;
   winnerId: string | null;
   winnerName: string | null;
@@ -55,6 +57,13 @@ export interface PlayDeltaPacket {
 
 export type GuestActionType =
   | 'play_card'
+  | 'mixup_deck'
+  | 'decider_pick'
+  | 'decider_shuffle'
+  | 'decider_move'
+  | 'decider_confirm_hide'
+  | 'decider_choose_starter'
+  | 'decider_resolve'
   | 'memory_hide'
   | 'memory_ask'
   | 'memory_guess'
@@ -63,6 +72,9 @@ export type GuestActionType =
 export interface GuestActionPayload {
   cardIdx?: number;
   brand?: MatchboxBrandId;
+  targetUid?: string;
+  insertIndex?: number;
+  starterSide?: 'chooser' | 'holder';
 }
 
 type P2PWireMessage =
@@ -83,6 +95,9 @@ type P2PWireMessage =
       reqId: string;
       cardIdx?: number;
       brand?: MatchboxBrandId;
+      targetUid?: string;
+      insertIndex?: number;
+      starterSide?: 'chooser' | 'holder';
     };
 
 interface SignalDocPayload {
@@ -253,6 +268,9 @@ export class RoomP2PSession {
         reqId,
         ...(payload?.cardIdx !== undefined ? { cardIdx: payload.cardIdx } : {}),
         ...(payload?.brand !== undefined ? { brand: payload.brand } : {}),
+        ...(payload?.targetUid !== undefined ? { targetUid: payload.targetUid } : {}),
+        ...(payload?.insertIndex !== undefined ? { insertIndex: payload.insertIndex } : {}),
+        ...(payload?.starterSide !== undefined ? { starterSide: payload.starterSide } : {}),
       };
       link.dc.send(JSON.stringify(msg));
       return true;
@@ -442,6 +460,9 @@ export class RoomP2PSession {
             this.callbacks.onActionFromGuest(link.peerUid, msg.action, msg.reqId, {
               cardIdx: msg.cardIdx,
               brand: msg.brand,
+              targetUid: msg.targetUid,
+              insertIndex: msg.insertIndex,
+              starterSide: msg.starterSide,
             });
           }
         }
