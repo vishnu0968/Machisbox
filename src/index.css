@@ -80,26 +80,28 @@
 
 @keyframes cardThrowFromBottom {
   0% {
-    transform: translate3d(0, 140px, 0) scale(0.72);
-    opacity: 0.7;
+    transform: translate3d(var(--throw-x, -76px), var(--throw-y, 200px), 0)
+      scale(0.66)
+      rotate(var(--throw-rot, -6deg));
+    opacity: 0.92;
   }
-  70% {
-    transform: translate3d(0, -6px, 0) scale(1.04);
+  75% {
+    transform: translate3d(0, -4px, 0) scale(1.03) rotate(0deg);
     opacity: 1;
   }
   100% {
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
     opacity: 1;
   }
 }
 
 @keyframes cardThrowFromTop {
   0% {
-    transform: translate3d(0, -140px, 0) scale(0.72);
-    opacity: 0.7;
+    transform: translate3d(0, -165px, 0) scale(0.7);
+    opacity: 0.8;
   }
-  70% {
-    transform: translate3d(0, 6px, 0) scale(1.04);
+  75% {
+    transform: translate3d(0, 4px, 0) scale(1.03);
     opacity: 1;
   }
   100% {
@@ -114,7 +116,7 @@
     opacity: 1;
   }
   100% {
-    transform: translate3d(0, 150px, 0) scale(0.62);
+    transform: translate3d(var(--sweep-x, -76px), var(--sweep-y, 200px), 0) scale(0.56);
     opacity: 0;
   }
 }
@@ -125,18 +127,18 @@
     opacity: 1;
   }
   100% {
-    transform: translate3d(0, -150px, 0) scale(0.62);
+    transform: translate3d(0, -170px, 0) scale(0.56);
     opacity: 0;
   }
 }
 
 .animate-card-throw-bottom {
-  animation: cardThrowFromBottom 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: cardThrowFromBottom 290ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
 .animate-card-throw-top {
-  animation: cardThrowFromTop 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: cardThrowFromTop 290ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 

@@ -192,6 +192,17 @@ class SoundEngine {
     });
   }
 
+  unlock(): void {
+    void this.getContext();
+    if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
+      try {
+        window.speechSynthesis.getVoices?.();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   speakText(text: string): void {
     if (this.muted || typeof window === 'undefined') return;
     if (typeof window.speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') {
@@ -199,7 +210,9 @@ class SoundEngine {
     }
     try {
       const synth = window.speechSynthesis;
-      synth.cancel();
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
       const utter = new SpeechSynthesisUtterance(text);
       const voices = synth.getVoices ? synth.getVoices() : [];
       const hiVoice =
@@ -214,6 +227,17 @@ class SoundEngine {
       utter.rate = 0.96;
       utter.pitch = 1.0;
       utter.volume = 1.0;
+      utter.onerror = () => {
+        if (utter.lang === 'hi-IN' && !hiVoice) {
+          try {
+            const fallback = new SpeechSynthesisUtterance(text);
+            fallback.rate = 0.96;
+            synth.speak(fallback);
+          } catch {
+            // ignore fallback failure
+          }
+        }
+      };
       synth.speak(utter);
     } catch {
       // ignore speech synthesis errors on unsupported WebViews
@@ -229,12 +253,8 @@ class SoundEngine {
     this.speakText(`${cleanName} jeet gaya`);
   }
 
-  speakMemoryResult(wasCorrect: boolean, cardName: string): void {
-    if (wasCorrect) {
-      this.speakText(`Sahi jawab, yahan par ${cardName} wala card hi hai`);
-    } else {
-      this.speakText(`Galat jawab, yahan par ${cardName} wala card hai`);
-    }
+  speakMemoryResult(wasCorrect: boolean): void {
+    this.speakText(wasCorrect ? 'Sahi jawab' : 'Galat jawab');
   }
 }
 

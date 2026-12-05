@@ -1,27 +1,10 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import {
-  doc,
-  type Firestore,
-  getDocFromServer,
-  getFirestore,
-  initializeFirestore,
-} from 'firebase/firestore';
+import { doc, type Firestore, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-let firestoreDb: Firestore;
-try {
-  firestoreDb = initializeFirestore(
-    app,
-    { experimentalForceLongPolling: true },
-    firebaseConfig.firestoreDatabaseId,
-  );
-} catch {
-  firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-}
-
-export const db: Firestore = firestoreDb;
+export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 function getStoredPlayerId(): string | null {
   try {
@@ -92,4 +75,14 @@ async function testConnection(): Promise<void> {
   }
 }
 
-void testConnection();
+if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+  const runWhenVisible = () => {
+    if (document.visibilityState === 'visible') {
+      document.removeEventListener('visibilitychange', runWhenVisible);
+      void testConnection();
+    }
+  };
+  document.addEventListener('visibilitychange', runWhenVisible);
+} else {
+  void testConnection();
+}

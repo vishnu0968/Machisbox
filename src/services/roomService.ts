@@ -436,7 +436,11 @@ function applyPlayCardMutation(
 }
 
 function applyMixupDeckMutation(room: RoomDocState, uid: string): { changed: boolean } {
-  if (room.status !== 'playing' || room.ruleMode !== 'classic' || room.deciderState) {
+  if (
+    (room.status !== 'playing' && room.status !== 'finished') ||
+    room.ruleMode !== 'classic' ||
+    room.deciderState
+  ) {
     return { changed: false };
   }
   const seat = room.players[uid];
@@ -450,6 +454,87 @@ function applyMixupDeckMutation(room: RoomDocState, uid: string): { changed: boo
     actorId: uid,
     actorName: seat.name.slice(0, 40),
     message: `${seat.name} mixed up their ${seat.deck.length} cards.`.slice(0, 200),
+    timestamp: ts,
+  };
+  return { changed: true };
+}
+
+function applyDeciderThappaMutation(
+  room: RoomDocState,
+  uid: string,
+): { changed: boolean; error?: string } {
+  if (room.status !== 'playing' || room.ruleMode !== 'classic' || room.deciderState) {
+    return { changed: false };
+  }
+  const activeSeats = room.playerIds
+    .map((id) => room.players[id])
+    .filter((s): s is FirestoreRoomPlayer => Boolean(s) && s.deck.length > 0);
+  if (activeSeats.length !== 1 || activeSeats[0].id !== uid || room.centerPile.length < 1) {
+    return { changed: false };
+  }
+
+  const holder = activeSeats[0];
+  let chooserId: string | null = null;
+  for (let i = room.centerPile.length - 1; i >= 0; i--) {
+    const pid = room.centerPile[i].playedById;
+    if (pid !== holder.id && room.players[pid]) {
+      chooserId = pid;
+      break;
+    }
+  }
+  if (!chooserId) {
+    chooserId = room.playerIds.find((id) => id !== holder.id) || null;
+  }
+  if (!chooserId || !room.players[chooserId]) {
+    return { changed: false };
+  }
+  const chooser = room.players[chooserId];
+  const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
+
+  const stack: DeciderCard[] = room.centerPile.map((c, idx) => ({
+    uid: (c.uid || `dc_${ts}_${idx}`).slice(0, 64),
+    brand: c.brand,
+    isTarget: false,
+  }));
+
+  if (stack.length === 1 && holder.deck.length > 0) {
+    const extraBrand = holder.deck.shift()!;
+    holder.cardCount = holder.deck.length;
+    stack.push({
+      uid: `dc_${ts}_extra`,
+      brand: extraBrand,
+      isTarget: false,
+    });
+  }
+  if (stack.length < 2) {
+    return { changed: false };
+  }
+
+  room.centerPile = [];
+  room.matchWindowActive = false;
+  room.matchBrand = null;
+  room.deciderState = {
+    phase: 'choose_card',
+    holderId: holder.id,
+    holderName: holder.name.slice(0, 40),
+    chooserId: chooser.id,
+    chooserName: chooser.name.slice(0, 40),
+    stack,
+    targetUid: null,
+    targetBrand: null,
+    hasDuplicateBrand: false,
+    starterSide: null,
+    winnerId: null,
+    winnerName: null,
+  };
+  room.lastEvent = {
+    type: 'info',
+    actorId: holder.id,
+    actorName: holder.name.slice(0, 40),
+    message: `THAPPA! ${holder.name} claimed ${stack.length} cards — ${chooser.name} picks 1 card for Tera-Mera!`.slice(
+      0,
+      200,
+    ),
     timestamp: ts,
   };
   return { changed: true };
@@ -623,27 +708,54 @@ function applyDeciderResolveMutation(room: RoomDocState): { changed: boolean } {
   winnerSeat.cardCount = winnerSeat.deck.length;
 
   const ts = nextMonotonicTimestamp(room.lastEvent?.timestamp);
-  ds.phase = 'resolved';
-  ds.winnerId = winnerSeat.id;
-  ds.winnerName = winnerSeat.name.slice(0, 40);
+  const aliveSeats = room.playerIds
+    .map((id) => room.players[id])
+    .filter((s): s is FirestoreRoomPlayer => Boolean(s) && s.deck.length > 0);
 
-  room.status = 'finished';
-  room.winnerId = winnerSeat.id;
-  room.winnerName = winnerSeat.name.slice(0, 40);
-  room.lastEvent = {
-    type: 'win',
-    winnerId: winnerSeat.id,
-    winnerName: winnerSeat.name.slice(0, 40),
-    actorId: winnerSeat.id,
-    actorName: winnerSeat.name.slice(0, 40),
-    ...(ds.targetBrand ? { matchedBrand: ds.targetBrand } : {}),
-    lootedCount: lootCount,
-    message: `Tera-Mera Decider! Chosen card landed on ${winnerSeat.name}'s side — won all ${lootCount} cards!`.slice(
-      0,
-      200,
-    ),
-    timestamp: ts,
-  };
+  if (aliveSeats.length <= 1 && room.playerIds.length >= 2) {
+    const champ = aliveSeats[0] || winnerSeat;
+    ds.phase = 'resolved';
+    ds.winnerId = champ.id;
+    ds.winnerName = champ.name.slice(0, 40);
+
+    room.status = 'finished';
+    room.winnerId = champ.id;
+    room.winnerName = champ.name.slice(0, 40);
+    room.lastEvent = {
+      type: 'win',
+      winnerId: champ.id,
+      winnerName: champ.name.slice(0, 40),
+      actorId: winnerSeat.id,
+      actorName: winnerSeat.name.slice(0, 40),
+      ...(ds.targetBrand ? { matchedBrand: ds.targetBrand } : {}),
+      lootedCount: lootCount,
+      message: `Tera-Mera Decider! ${champ.name} won the match with ${champ.deck.length} cards!`.slice(
+        0,
+        200,
+      ),
+      timestamp: ts,
+    };
+  } else {
+    const winIdx = room.playerIds.indexOf(winnerSeat.id);
+    if (winIdx >= 0) {
+      room.currentTurnIndex = winIdx;
+    }
+    room.deciderState = null;
+    room.lastEvent = {
+      type: 'match',
+      winnerId: winnerSeat.id,
+      winnerName: winnerSeat.name.slice(0, 40),
+      actorId: winnerSeat.id,
+      actorName: winnerSeat.name.slice(0, 40),
+      ...(ds.targetBrand ? { matchedBrand: ds.targetBrand } : {}),
+      lootedCount: lootCount,
+      message: `Tera-Mera! ${winnerSeat.name} won ${lootCount} cards — match continues!`.slice(
+        0,
+        200,
+      ),
+      timestamp: ts,
+    };
+  }
   return { changed: true };
 }
 
@@ -1164,6 +1276,10 @@ export function subscribeOnlineRoom(
         const res = applyMixupDeckMutation(working, fromUid);
         if (!res.changed) return;
         publishHostFullState(ctrl, working);
+      } else if (action === 'decider_thappa') {
+        const res = applyDeciderThappaMutation(working, fromUid);
+        if (!res.changed) return;
+        publishHostFullState(ctrl, working);
       } else if (action === 'decider_pick' && payload?.targetUid) {
         const res = applyDeciderPickMutation(working, fromUid, payload.targetUid);
         if (!res.changed) return;
@@ -1655,7 +1771,12 @@ async function runRoomAction(
     if (sent) return;
   }
 
-  if (ctrl && ctrl.latestDoc && ctrl.latestDoc.status === 'playing') {
+  if (
+    ctrl &&
+    ctrl.latestDoc &&
+    (ctrl.latestDoc.status === 'playing' ||
+      (ctrl.latestDoc.status === 'finished' && p2pAction === 'mixup_deck'))
+  ) {
     const working = cloneRoomDoc(ctrl.latestDoc);
     const res = mutator(working);
     if (res.error) throw new Error(res.error);
@@ -1700,6 +1821,12 @@ async function runRoomAction(
 export function mixupOnlineDeck(code: string, uid: string): Promise<void> {
   return runRoomAction(code, uid, 'mixup_deck', (room) =>
     applyMixupDeckMutation(room, uid),
+  );
+}
+
+export function triggerOnlineThappa(code: string, uid: string): Promise<void> {
+  return runRoomAction(code, uid, 'decider_thappa', (room) =>
+    applyDeciderThappaMutation(room, uid),
   );
 }
 

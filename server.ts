@@ -554,23 +554,6 @@ async function startServer(): Promise<void> {
   const app = express();
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
-  const viteHmrWss = new WebSocketServer({ noServer: true });
-
-  viteHmrWss.on('connection', (ws, request) => {
-    const protocolHeader = String(request.headers['sec-websocket-protocol'] || '');
-    if (protocolHeader.includes('vite-ping')) {
-      ws.close(1000);
-      return;
-    }
-    try {
-      ws.send(JSON.stringify({ type: 'connected' }));
-    } catch {
-      // ignore closed socket
-    }
-    ws.on('error', () => {
-      // ignore client disconnect
-    });
-  });
 
   server.on('upgrade', (request, socket, head) => {
     try {
@@ -580,10 +563,12 @@ async function startServer(): Promise<void> {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
-      } else if (protocolHeader.includes('vite-hmr') || protocolHeader.includes('vite-ping')) {
-        viteHmrWss.handleUpgrade(request, socket, head, (ws) => {
-          viteHmrWss.emit('connection', ws, request);
-        });
+      } else if (
+        process.env.NODE_ENV !== 'production' &&
+        (protocolHeader.includes('vite-hmr') || protocolHeader.includes('vite-ping'))
+      ) {
+        // Delegated to Vite's WebSocket listener attached via `ws: { server }`.
+        return;
       } else {
         socket.destroy();
       }
@@ -621,9 +606,10 @@ async function startServer(): Promise<void> {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
-        middlewareMode: true,
-        hmr: hmrDisabled ? false : { server },
-        ws: hmrDisabled ? false : { server },
+        middlewareMode: { server },
+        allowedHosts: true,
+        hmr: hmrDisabled ? false : true,
+        ws: { server },
       },
       appType: 'spa',
     });

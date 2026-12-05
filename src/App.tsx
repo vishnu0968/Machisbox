@@ -133,7 +133,7 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    if (onlineMatchActive) {
+    if (onlineMatchActive || view !== 'leaderboard') {
       return;
     }
     setLeaderboardLoading(true);
@@ -149,7 +149,7 @@ function MainApp() {
       },
     );
     return () => unsub();
-  }, [onlineMatchActive]);
+  }, [onlineMatchActive, view]);
 
   // Live subscriptions for Friendships (accepted + incoming/outgoing requests) and Room Invites
   useEffect(() => {

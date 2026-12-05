@@ -1,29 +1,44 @@
 import React, { useRef, useState } from 'react';
 import { ArrowUp, Shuffle } from 'lucide-react';
+import type { MatchboxBrandId } from '../shared/matchbox';
+import { soundEngine } from '../utils/sound';
 import { MatchboxCard } from './MatchboxCard';
+
+export interface ThrowVector {
+  fromX: number;
+  fromY: number;
+  rot: number;
+}
 
 interface InteractiveCardGaddiProps {
   cardCount: number;
+  topCard?: MatchboxBrandId | null;
   playerName: string;
   canThrow: boolean;
   isMixing: boolean;
   showMixup: boolean;
-  onThrow: () => void;
+  pileRef?: React.RefObject<HTMLDivElement | null>;
+  gaddiRef?: React.RefObject<HTMLDivElement | null>;
+  onThrow: (origin?: ThrowVector) => void;
   onMixup: () => void;
 }
 
 export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
   cardCount,
+  topCard = null,
   playerName,
   canThrow,
   isMixing,
   showMixup,
+  pileRef,
+  gaddiRef,
   onThrow,
   onMixup,
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
 
+  const localGaddiCardRef = useRef<HTMLDivElement | null>(null);
   const pointerStartRef = useRef<{
     id: number;
     x: number;
@@ -31,10 +46,18 @@ export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
     time: number;
   } | null>(null);
 
+  const setGaddiSlotRef = (el: HTMLDivElement | null) => {
+    localGaddiCardRef.current = el;
+    if (gaddiRef) {
+      (gaddiRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+    }
+  };
+
   const visibleBackLayers =
     cardCount >= 35 ? 4 : cardCount >= 12 ? 3 : cardCount >= 4 ? 2 : cardCount >= 2 ? 1 : 0;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    soundEngine.unlock();
     if (!canThrow || cardCount <= 0 || isMixing) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     pointerStartRef.current = {
@@ -50,8 +73,8 @@ export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = pointerStartRef.current;
     if (!start || start.id !== e.pointerId) return;
-    const dx = Math.max(-75, Math.min(75, e.clientX - start.x));
-    const dy = Math.max(-170, Math.min(26, e.clientY - start.y));
+    const dx = Math.max(-180, Math.min(180, e.clientX - start.x));
+    const dy = Math.max(-340, Math.min(36, e.clientY - start.y));
     setDragOffset({ x: dx, y: dy });
   };
 
@@ -72,21 +95,40 @@ export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
     const shouldThrow =
       !cancelled && canThrow && cardCount > 0 && (dy <= -34 || (dy <= -16 && elapsed <= 240));
 
+    let origin: ThrowVector | undefined;
+    if (shouldThrow) {
+      const cardEl = e.currentTarget;
+      const gRect = cardEl.getBoundingClientRect();
+      const pRect = pileRef?.current?.getBoundingClientRect();
+      const rot = Math.max(-14, Math.min(14, dragOffset.x * 0.07));
+      if (pRect && gRect.width > 0) {
+        origin = {
+          fromX: Math.round(gRect.left + gRect.width / 2 - (pRect.left + pRect.width / 2)),
+          fromY: Math.round(gRect.top + gRect.height / 2 - (pRect.top + pRect.height / 2)),
+          rot: Math.round(rot),
+        };
+      }
+    }
+
     setDragging(false);
     setDragOffset({ x: 0, y: 0 });
 
     if (shouldThrow) {
-      onThrow();
+      onThrow(origin);
     }
   };
 
-  const liftProgress = Math.min(1, Math.max(0, -dragOffset.y / 65));
+  const liftProgress = Math.min(1, Math.max(0, -dragOffset.y / 140));
+  const dragTilt = Math.max(-14, Math.min(14, dragOffset.x * 0.07));
 
   return (
-    <div className="bg-[#0B1712]/78 border border-[#243930] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4">
+    <div className="bg-[#0B1712]/78 border border-[#243930] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4 relative z-20">
       <div className="flex items-center gap-4 min-w-0">
         {/* Physical Layered Card Gaddi */}
-        <div className="relative w-16 h-24 flex items-center justify-center shrink-0 select-none">
+        <div
+          ref={setGaddiSlotRef}
+          className="relative w-16 h-24 flex items-center justify-center shrink-0 select-none"
+        >
           {cardCount <= 0 ? (
             <div className="w-14 h-20 rounded-md border border-dashed border-[#FCA5A5]/60 flex items-center justify-center text-[10px] font-mono-num text-[#FECACA]">
               0
@@ -115,7 +157,7 @@ export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
                 );
               })}
 
-              {/* Top draggable card */}
+              {/* Top visible & draggable card */}
               <div
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
@@ -124,23 +166,23 @@ export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
                 style={{
                   touchAction: 'none',
                   transform: dragging
-                    ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${1 + liftProgress * 0.07})`
+                    ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${1 + liftProgress * 0.14}) rotate(${dragTilt}deg)`
                     : 'translate3d(0, 0, 0)',
                   transition: dragging
                     ? 'none'
                     : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
-                className={`relative z-20 ${
+                className={`relative ${dragging ? 'z-50' : 'z-20'} ${
                   isMixing ? 'animate-gaddi-shuffle-center' : ''
                 } ${
                   canThrow
                     ? 'cursor-grab active:cursor-grabbing'
-                    : 'cursor-default opacity-80'
+                    : 'cursor-default opacity-90'
                 }`}
               >
                 <MatchboxCard
-                  brand="nandi_red"
-                  faceDown
+                  brand={topCard || 'nandi_red'}
+                  faceDown={!topCard}
                   size="sm"
                   className={
                     canThrow
@@ -170,7 +212,7 @@ export const InteractiveCardGaddi: React.FC<InteractiveCardGaddiProps> = ({
         </div>
       </div>
 
-      {/* Mixup Button Only */}
+      {/* Mixup Button (shown post-game when enabled) */}
       {showMixup && cardCount > 1 && (
         <button
           type="button"

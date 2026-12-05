@@ -64,6 +64,7 @@ import {
   startOnlineMatch,
   subscribeOnlineRoom,
   syncOnlineInventory,
+  triggerOnlineThappa,
   updateOnlineLobbyName,
 } from '../services/roomService';
 import {
@@ -73,7 +74,7 @@ import {
   subscribeSentRoomInvites,
 } from '../services/friendService';
 import { MatchboxCard } from './MatchboxCard';
-import { InteractiveCardGaddi } from './InteractiveCardGaddi';
+import { InteractiveCardGaddi, type ThrowVector } from './InteractiveCardGaddi';
 import { soundEngine } from '../utils/sound';
 
 export type PlayCategory = 'bots' | 'local' | 'online';
@@ -96,6 +97,7 @@ interface MatchRevealState {
 interface FlyingCardState {
   uid: string;
   side: 'bottom' | 'top';
+  origin?: ThrowVector;
 }
 
 interface SweepVisualState {
@@ -103,6 +105,8 @@ interface SweepVisualState {
   cards: PlayedCardEntry[];
   throwTopCardUid: string | null;
   throwFrom: 'bottom' | 'top';
+  throwOrigin?: ThrowVector;
+  sweepTargetVector?: ThrowVector;
   sweepTo: 'bottom' | 'top';
   winnerName: string;
   brand: MatchboxBrandId;
@@ -196,6 +200,8 @@ export const TashTable: React.FC<TashTableProps> = ({
   const localRevealTimerRef = useRef<number | null>(null);
   const localFlyTimerRef = useRef<number | null>(null);
   const localSweepTimersRef = useRef<number[]>([]);
+  const localPileRef = useRef<HTMLDivElement | null>(null);
+  const localGaddiRef = useRef<HTMLDivElement | null>(null);
 
   // Online Firestore room state
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() => {
@@ -225,6 +231,8 @@ export const TashTable: React.FC<TashTableProps> = ({
   const onlineSweepTimersRef = useRef<number[]>([]);
   const onlinePrevPileRef = useRef<PlayedCardEntry[]>([]);
   const onlineLastHandledSweepTsRef = useRef<number>(0);
+  const onlinePileRef = useRef<HTMLDivElement | null>(null);
+  const onlineGaddiRef = useRef<HTMLDivElement | null>(null);
   const lastSpokenWinTsRef = useRef<number>(0);
   const lastSpokenMemoryKeyRef = useRef<string>('');
 
@@ -297,25 +305,59 @@ export const TashTable: React.FC<TashTableProps> = ({
     };
   }, [clearLocalAnimTimers, clearOnlineAnimTimers]);
 
-  const triggerLocalFly = useCallback((uidVal: string, side: 'bottom' | 'top') => {
-    if (localFlyTimerRef.current !== null) {
-      window.clearTimeout(localFlyTimerRef.current);
-    }
-    setLocalFlyingCard({ uid: uidVal, side });
-    localFlyTimerRef.current = window.setTimeout(() => {
-      setLocalFlyingCard(null);
-    }, 280);
-  }, []);
+  const computeGaddiVector = useCallback(
+    (
+      gaddiEl: HTMLDivElement | null,
+      pileEl: HTMLDivElement | null,
+    ): ThrowVector | undefined => {
+      if (!gaddiEl || !pileEl) return undefined;
+      const g = gaddiEl.getBoundingClientRect();
+      const p = pileEl.getBoundingClientRect();
+      if (g.width <= 0 || p.width <= 0) return undefined;
+      return {
+        fromX: Math.round(g.left + g.width / 2 - (p.left + p.width / 2)),
+        fromY: Math.round(g.top + g.height / 2 - (p.top + p.height / 2)),
+        rot: -6,
+      };
+    },
+    [],
+  );
 
-  const triggerOnlineFly = useCallback((uidVal: string, side: 'bottom' | 'top') => {
-    if (onlineFlyTimerRef.current !== null) {
-      window.clearTimeout(onlineFlyTimerRef.current);
-    }
-    setOnlineFlyingCard({ uid: uidVal, side });
-    onlineFlyTimerRef.current = window.setTimeout(() => {
-      setOnlineFlyingCard(null);
-    }, 280);
-  }, []);
+  const triggerLocalFly = useCallback(
+    (uidVal: string, side: 'bottom' | 'top', origin?: ThrowVector) => {
+      if (localFlyTimerRef.current !== null) {
+        window.clearTimeout(localFlyTimerRef.current);
+      }
+      const resolvedOrigin =
+        origin ??
+        (side === 'bottom'
+          ? computeGaddiVector(localGaddiRef.current, localPileRef.current)
+          : undefined);
+      setLocalFlyingCard({ uid: uidVal, side, origin: resolvedOrigin });
+      localFlyTimerRef.current = window.setTimeout(() => {
+        setLocalFlyingCard(null);
+      }, 300);
+    },
+    [computeGaddiVector],
+  );
+
+  const triggerOnlineFly = useCallback(
+    (uidVal: string, side: 'bottom' | 'top', origin?: ThrowVector) => {
+      if (onlineFlyTimerRef.current !== null) {
+        window.clearTimeout(onlineFlyTimerRef.current);
+      }
+      const resolvedOrigin =
+        origin ??
+        (side === 'bottom'
+          ? computeGaddiVector(onlineGaddiRef.current, onlinePileRef.current)
+          : undefined);
+      setOnlineFlyingCard({ uid: uidVal, side, origin: resolvedOrigin });
+      onlineFlyTimerRef.current = window.setTimeout(() => {
+        setOnlineFlyingCard(null);
+      }, 300);
+    },
+    [computeGaddiVector],
+  );
 
   const startLocalSweep = useCallback(
     (
@@ -333,14 +375,27 @@ export const TashTable: React.FC<TashTableProps> = ({
       const sweepStartMs = hasThrow ? 760 : 280;
       const doneMs = sweepStartMs + 430;
 
-      setLocalSweep({ ...sweep, phase: hasThrow ? 'throw' : 'hold' });
+      const resolvedSweepTarget =
+        sweep.sweepTargetVector ??
+        (sweep.sweepTo === 'bottom'
+          ? computeGaddiVector(localGaddiRef.current, localPileRef.current)
+          : undefined);
+
+      setLocalSweep({
+        ...sweep,
+        sweepTargetVector: resolvedSweepTarget,
+        phase: hasThrow ? 'throw' : 'hold',
+      });
 
       if (hasThrow) {
         localSweepTimersRef.current.push(
           window.setTimeout(() => {
+            soundEngine.playMatchSweep();
             setLocalSweep((prev) => (prev?.id === sweep.id ? { ...prev, phase: 'hold' } : prev));
           }, holdStartMs),
         );
+      } else {
+        soundEngine.playMatchSweep();
       }
 
       localSweepTimersRef.current.push(
@@ -359,7 +414,7 @@ export const TashTable: React.FC<TashTableProps> = ({
         }, doneMs),
       );
     },
-    [clearLocalAnimTimers],
+    [clearLocalAnimTimers, computeGaddiVector],
   );
 
   const startOnlineSweep = useCallback(
@@ -377,14 +432,27 @@ export const TashTable: React.FC<TashTableProps> = ({
       const sweepStartMs = hasThrow ? 760 : 280;
       const doneMs = sweepStartMs + 430;
 
-      setOnlineSweep({ ...sweep, phase: hasThrow ? 'throw' : 'hold' });
+      const resolvedSweepTarget =
+        sweep.sweepTargetVector ??
+        (sweep.sweepTo === 'bottom'
+          ? computeGaddiVector(onlineGaddiRef.current, onlinePileRef.current)
+          : undefined);
+
+      setOnlineSweep({
+        ...sweep,
+        sweepTargetVector: resolvedSweepTarget,
+        phase: hasThrow ? 'throw' : 'hold',
+      });
 
       if (hasThrow) {
         onlineSweepTimersRef.current.push(
           window.setTimeout(() => {
+            soundEngine.playMatchSweep();
             setOnlineSweep((prev) => (prev?.id === sweep.id ? { ...prev, phase: 'hold' } : prev));
           }, holdStartMs),
         );
+      } else {
+        soundEngine.playMatchSweep();
       }
 
       onlineSweepTimersRef.current.push(
@@ -402,7 +470,7 @@ export const TashTable: React.FC<TashTableProps> = ({
         }, doneMs),
       );
     },
-    [clearOnlineAnimTimers],
+    [clearOnlineAnimTimers, computeGaddiVector],
   );
 
   const saveEditedName = () => {
@@ -462,13 +530,14 @@ export const TashTable: React.FC<TashTableProps> = ({
     return subscribeSentRoomInvites(onlineRoom.code, setInvitedFriendUids);
   }, [onlineRoom?.code, onlineRoom?.status]);
 
-  const handleOnlinePlayMove = useCallback(() => {
+  const handleOnlinePlayMove = useCallback((origin?: ThrowVector) => {
     if (!uid || !onlineRoom || onlineRoom.status !== 'playing') return;
     if (onlineRoom.ruleMode !== 'classic') return;
     const currentTurnPlayer = onlineRoom.players[onlineRoom.currentTurnIndex];
     if (!currentTurnPlayer || currentTurnPlayer.id !== uid) return;
     if (currentTurnPlayer.cardCount <= 0 || moveLockRef.current) return;
 
+    soundEngine.unlock();
     moveLockRef.current = true;
     window.setTimeout(() => {
       moveLockRef.current = false;
@@ -492,10 +561,13 @@ export const TashTable: React.FC<TashTableProps> = ({
         offsetX: 0,
         offsetY: 0,
       };
+      const resolvedThrowOrigin =
+        origin ?? computeGaddiVector(onlineGaddiRef.current, onlinePileRef.current);
 
       optimisticThrowAtRef.current = Date.now();
+      soundEngine.playCardSlap();
+
       if (isClassicMatch) {
-        soundEngine.playMatchSweep();
         onlineLastHandledSweepTsRef.current = Date.now();
         const combined = [...prevPile, optimisticEntry].slice(-18);
         const anyoneElseAlive = onlineRoom.players.some(
@@ -508,6 +580,8 @@ export const TashTable: React.FC<TashTableProps> = ({
             cards: combined,
             throwTopCardUid: optUid,
             throwFrom: 'bottom',
+            throwOrigin: resolvedThrowOrigin,
+            sweepTargetVector: computeGaddiVector(onlineGaddiRef.current, onlinePileRef.current),
             sweepTo: 'bottom',
             winnerName: me?.name || playerName,
             brand: cardBrand,
@@ -525,13 +599,13 @@ export const TashTable: React.FC<TashTableProps> = ({
             : null,
         );
       } else {
-        soundEngine.playCardSlap();
-        triggerOnlineFly(optUid, 'bottom');
+        triggerOnlineFly(optUid, 'bottom', resolvedThrowOrigin);
         if (onlineMatchReveal && !onlineMatchReveal.wonGame) {
           setOnlineMatchReveal(null);
         }
       }
 
+      setOnlineTopCard(null);
       setOnlineRoom((prev) => {
         if (!prev || prev.status !== 'playing') return prev;
         if (prev.players[prev.currentTurnIndex]?.id !== uid) return prev;
@@ -582,6 +656,7 @@ export const TashTable: React.FC<TashTableProps> = ({
     onlineTopCard,
     playerName,
     onlineMatchReveal,
+    computeGaddiVector,
     startOnlineSweep,
     triggerOnlineFly,
   ]);
@@ -639,11 +714,10 @@ export const TashTable: React.FC<TashTableProps> = ({
                 soundEngine.playVictoryFanfare();
                 if (next.ruleMode === 'classic' && next.winnerName && lastSpokenWinTsRef.current !== newEvent.timestamp) {
                   lastSpokenWinTsRef.current = newEvent.timestamp;
-                  const winName = next.winnerName;
-                  window.setTimeout(() => soundEngine.speakWin(winName), 350);
+                  soundEngine.speakWin(next.winnerName);
                 }
               } else if (!(newEvent.winnerId === uid && justThrewLocally)) {
-                soundEngine.playMatchSweep();
+                soundEngine.playCardSlap();
               }
 
               if (
@@ -690,6 +764,14 @@ export const TashTable: React.FC<TashTableProps> = ({
                     cards: cardsToSweep,
                     throwTopCardUid: throwUid,
                     throwFrom,
+                    throwOrigin:
+                      throwFrom === 'bottom'
+                        ? computeGaddiVector(onlineGaddiRef.current, onlinePileRef.current)
+                        : undefined,
+                    sweepTargetVector:
+                      sweepTo === 'bottom'
+                        ? computeGaddiVector(onlineGaddiRef.current, onlinePileRef.current)
+                        : undefined,
                     sweepTo,
                     winnerName: newEvent.winnerName || newEvent.actorName || 'Player',
                     brand: newEvent.matchedBrand,
@@ -729,8 +811,7 @@ export const TashTable: React.FC<TashTableProps> = ({
               soundEngine.playVictoryFanfare();
               if (next.ruleMode === 'classic' && next.winnerName && lastSpokenWinTsRef.current !== newEvent.timestamp) {
                 lastSpokenWinTsRef.current = newEvent.timestamp;
-                const winName = next.winnerName;
-                window.setTimeout(() => soundEngine.speakWin(winName), 350);
+                soundEngine.speakWin(next.winnerName);
               }
             } else if (newEvent.type === 'info') {
               setOnlineMatchReveal(null);
@@ -757,8 +838,7 @@ export const TashTable: React.FC<TashTableProps> = ({
             const memKey = `${next.memoryState.selectedCardIdx}_${next.lastEvent?.timestamp || ''}_${next.memoryState.lastWasCorrect}`;
             if (cardObj && lastSpokenMemoryKeyRef.current !== memKey) {
               lastSpokenMemoryKeyRef.current = memKey;
-              const actualName = BRAND_MAP[cardObj.brand]?.name || cardObj.brand;
-              soundEngine.speakMemoryResult(next.memoryState.lastWasCorrect, actualName);
+              soundEngine.speakMemoryResult(next.memoryState.lastWasCorrect);
             }
           }
 
@@ -1052,7 +1132,12 @@ export const TashTable: React.FC<TashTableProps> = ({
 
   const handleLocalMixupDeck = useCallback(
     (seatIdx: number) => {
-      if (localStatus !== 'playing' || ruleMode !== 'classic' || localDecider || localBotPause) {
+      if (
+        (localStatus !== 'playing' && localStatus !== 'finished') ||
+        ruleMode !== 'classic' ||
+        localDecider ||
+        localBotPause
+      ) {
         return;
       }
       const seat = seats[seatIdx];
@@ -1061,6 +1146,7 @@ export const TashTable: React.FC<TashTableProps> = ({
       const nextSeats = seats.map((s, idx) =>
         idx === seatIdx ? { ...s, deck: shuffleArray(s.deck) } : s,
       );
+      soundEngine.unlock();
       soundEngine.playShuffleRiffle();
       setSeats(nextSeats);
       setLocalMixupFlashId(seat.id);
@@ -1069,6 +1155,85 @@ export const TashTable: React.FC<TashTableProps> = ({
       }, 620);
     },
     [localStatus, ruleMode, localDecider, localBotPause, seats],
+  );
+
+  const handleLocalThappa = useCallback(
+    (holderSeatIdx: number) => {
+      if (
+        localStatus !== 'playing' ||
+        ruleMode !== 'classic' ||
+        localDecider ||
+        localBotPause ||
+        localSweep ||
+        centerPile.length < 1
+      ) {
+        return;
+      }
+      const alive = seats.filter((s) => s.deck.length > 0);
+      const holder = seats[holderSeatIdx];
+      if (!holder || alive.length !== 1 || alive[0].id !== holder.id) return;
+
+      soundEngine.unlock();
+      soundEngine.playCardSlap();
+
+      const nextSeats = seats.map((s) => ({ ...s, deck: [...s.deck] }));
+      const nextHolder = nextSeats[holderSeatIdx];
+      const deciderStack: DeciderCard[] = centerPile.map((c) => ({
+        uid: c.uid,
+        brand: c.brand,
+        isTarget: false,
+      }));
+      if (deciderStack.length === 1 && nextHolder.deck.length > 0) {
+        const extra = nextHolder.deck.shift()!;
+        deciderStack.push({
+          uid: `thappa_${Date.now()}_extra`,
+          brand: extra,
+          isTarget: false,
+        });
+      }
+      if (deciderStack.length < 2) return;
+
+      let chooser: LocalSeat | undefined;
+      for (let i = centerPile.length - 1; i >= 0; i--) {
+        const cand = nextSeats.find((s) => s.id === centerPile[i].playedById);
+        if (cand && cand.id !== holder.id) {
+          chooser = cand;
+          break;
+        }
+      }
+      if (!chooser) {
+        chooser = nextSeats.find((s) => s.id !== holder.id) || holder;
+      }
+
+      setSeats(nextSeats);
+      const mySeat = nextSeats.find((s) => s.id === playerId);
+      if (mySeat) {
+        onSyncRef.current(deckToInventory(mySeat.deck));
+      }
+      setCenterPile([]);
+      setLocalMatchReveal(null);
+      setLocalDeciderPrivacyOpen(false);
+      setLocalDealStep(0);
+      setLocalDecider({
+        phase: 'choose_card',
+        holderId: holder.id,
+        holderName: holder.name,
+        chooserId: chooser.id,
+        chooserName: chooser.name,
+        stack: deciderStack,
+        targetUid: null,
+        targetBrand: null,
+        hasDuplicateBrand: false,
+        starterSide: null,
+        winnerId: null,
+        winnerName: null,
+      });
+      setBanner({
+        type: 'info',
+        text: `THAPPA! ${holder.name} claimed ${deciderStack.length} cards — ${chooser.name} picks 1 card for Tera-Mera!`,
+      });
+    },
+    [localStatus, ruleMode, localDecider, localBotPause, localSweep, centerPile, seats, playerId],
   );
 
   const handleLocalDeciderPick = useCallback(
@@ -1181,7 +1346,8 @@ export const TashTable: React.FC<TashTableProps> = ({
     const nextSeats = seats.map((s) =>
       s.id === winUid ? { ...s, deck: [...s.deck, ...localDecider.stack.map((c) => c.brand)] } : s,
     );
-    const winSeat = nextSeats.find((s) => s.id === winUid);
+    const winSeatIdx = nextSeats.findIndex((s) => s.id === winUid);
+    const winSeat = winSeatIdx >= 0 ? nextSeats[winSeatIdx] : undefined;
     if (!winSeat) return;
 
     if (winUid === playerId) {
@@ -1191,25 +1357,36 @@ export const TashTable: React.FC<TashTableProps> = ({
       );
     }
 
-    soundEngine.playVictoryFanfare();
-    const wName = winSeat.name;
-    window.setTimeout(() => soundEngine.speakWin(wName), 350);
     setSeats(nextSeats);
     const mySeat = nextSeats.find((s) => s.id === playerId);
     if (mySeat) {
       onSyncRef.current(deckToInventory(mySeat.deck));
     }
     setLocalDecider(null);
-    setLocalWinner({ id: winSeat.id, name: winSeat.name });
-    setLocalStatus('finished');
-    setBanner({
-      type: 'win',
-      text: `Tera-Mera Win! Chosen card landed on ${winSeat.name}'s side — won all ${localDecider.stack.length} cards!`,
-    });
+
+    const aliveAfter = nextSeats.filter((s) => s.deck.length > 0);
+    if (aliveAfter.length <= 1) {
+      const champ = aliveAfter[0] || winSeat;
+      soundEngine.playVictoryFanfare();
+      soundEngine.speakWin(champ.name);
+      setLocalWinner({ id: champ.id, name: champ.name });
+      setLocalStatus('finished');
+      setBanner({
+        type: 'win',
+        text: `Tera-Mera Win! ${champ.name} won with ${champ.deck.length} cards!`,
+      });
+    } else {
+      soundEngine.playMatchSweep();
+      setTurnIndex(winSeatIdx);
+      setBanner({
+        type: 'match',
+        text: `Tera-Mera! ${winSeat.name} won ${localDecider.stack.length} cards — match continues!`,
+      });
+    }
   }, [localDecider, seats, playerId]);
 
   const executeLocalPlay = useCallback(
-    (seatIdx: number) => {
+    (seatIdx: number, origin?: ThrowVector) => {
       if (localStatus !== 'playing' || ruleMode !== 'classic' || localBotPause || localDecider) {
         return;
       }
@@ -1218,10 +1395,16 @@ export const TashTable: React.FC<TashTableProps> = ({
       const actor = seats[seatIdx];
       if (!actor || actor.deck.length === 0) return;
 
+      soundEngine.unlock();
       const nextSeats = seats.map((s) => ({ ...s, deck: [...s.deck] }));
       const activeActor = nextSeats[seatIdx];
       const thrown = activeActor.deck.shift()!;
       const throwSide: 'bottom' | 'top' = activeActor.id === playerId ? 'bottom' : 'top';
+      const resolvedOrigin =
+        origin ??
+        (throwSide === 'bottom'
+          ? computeGaddiVector(localGaddiRef.current, localPileRef.current)
+          : undefined);
 
       const prevTop = centerPile.length > 0 ? centerPile[centerPile.length - 1] : null;
       const entry: PlayedCardEntry = {
@@ -1236,8 +1419,9 @@ export const TashTable: React.FC<TashTableProps> = ({
       const updatedPile = [...centerPile, entry];
       const isMatch = prevTop !== null && prevTop.brand === thrown;
 
+      soundEngine.playCardSlap();
+
       if (isMatch) {
-        soundEngine.playMatchSweep();
         const lootCount = updatedPile.length;
         activeActor.deck.push(...updatedPile.map((c) => c.brand));
         setCenterPile([]);
@@ -1254,6 +1438,11 @@ export const TashTable: React.FC<TashTableProps> = ({
             cards: updatedPile,
             throwTopCardUid: entry.uid,
             throwFrom: throwSide,
+            throwOrigin: resolvedOrigin,
+            sweepTargetVector:
+              throwSide === 'bottom'
+                ? computeGaddiVector(localGaddiRef.current, localPileRef.current)
+                : undefined,
             sweepTo: throwSide,
             winnerName: activeActor.name,
             brand: thrown,
@@ -1273,8 +1462,7 @@ export const TashTable: React.FC<TashTableProps> = ({
 
         if (wonGame) {
           soundEngine.playVictoryFanfare();
-          const winName = alive[0].name;
-          window.setTimeout(() => soundEngine.speakWin(winName), 350);
+          soundEngine.speakWin(alive[0].name);
           setLocalWinner({ id: alive[0].id, name: alive[0].name });
           setLocalStatus('finished');
           setBanner({
@@ -1289,8 +1477,7 @@ export const TashTable: React.FC<TashTableProps> = ({
           setTurnIndex(seatIdx);
         }
       } else {
-        soundEngine.playCardSlap();
-        triggerLocalFly(entry.uid, throwSide);
+        triggerLocalFly(entry.uid, throwSide, resolvedOrigin);
         setLocalMatchReveal(null);
         const alive = nextSeats.filter((s) => s.deck.length > 0);
         if (alive.length === 0) {
@@ -1373,6 +1560,7 @@ export const TashTable: React.FC<TashTableProps> = ({
       centerPile,
       ruleMode,
       playerId,
+      computeGaddiVector,
       startLocalSweep,
       triggerLocalFly,
     ],
@@ -1478,7 +1666,7 @@ export const TashTable: React.FC<TashTableProps> = ({
       } else {
         soundEngine.playCardSlap();
       }
-      soundEngine.speakMemoryResult(wasCorrect, actualName);
+      soundEngine.speakMemoryResult(wasCorrect);
 
       setSeats(nextSeats);
       onSyncRef.current(deckToInventory(nextSeats[0].deck));
@@ -1563,26 +1751,50 @@ export const TashTable: React.FC<TashTableProps> = ({
     }
   }, [localStatus, localWinner, playerId]);
 
-  // Bot Play AI (Classic)
+  // Bot Play AI (Classic) & Bot Auto-Thappa when user has 0 cards
   useEffect(() => {
     if (
       category !== 'bots' ||
       localStatus !== 'playing' ||
       ruleMode !== 'classic' ||
       localBotPause ||
-      localDecider
+      localDecider ||
+      localSweep
     ) {
       return;
     }
+    const alive = seats.filter((s) => s.deck.length > 0);
+    if (alive.length === 1 && alive[0].isBot && centerPile.length >= 1) {
+      const botIdx = seats.findIndex((s) => s.id === alive[0].id);
+      if (botIdx >= 0) {
+        const thappaTimer = window.setTimeout(() => {
+          handleLocalThappa(botIdx);
+        }, 900);
+        return () => window.clearTimeout(thappaTimer);
+      }
+    }
+
     const active = seats[turnIndex];
     if (!active || !active.isBot) return;
 
-    const soloPlay = seats.filter((s) => s.deck.length > 0).length <= 1;
+    const soloPlay = alive.length <= 1;
     const timer = window.setTimeout(() => {
       executeLocalPlay(turnIndex);
     }, soloPlay ? 360 : 650);
     return () => window.clearTimeout(timer);
-  }, [category, localStatus, ruleMode, localBotPause, localDecider, seats, turnIndex, executeLocalPlay]);
+  }, [
+    category,
+    localStatus,
+    ruleMode,
+    localBotPause,
+    localDecider,
+    localSweep,
+    seats,
+    turnIndex,
+    centerPile.length,
+    executeLocalPlay,
+    handleLocalThappa,
+  ]);
 
   // Bot AI for Tera-Mera Decider
   useEffect(() => {
@@ -3149,10 +3361,19 @@ export const TashTable: React.FC<TashTableProps> = ({
                       ),
                   })
                 ) : (
-                  <div className="flex flex-col items-center justify-center py-6 relative min-h-[210px]">
+                  <div className="flex flex-col items-center justify-center py-6 relative min-h-[210px] gap-4">
                     {onlineSweep ? (
                       <>
                         <div
+                          ref={onlinePileRef}
+                          style={
+                            onlineSweep.sweepTargetVector
+                              ? ({
+                                  '--sweep-x': `${onlineSweep.sweepTargetVector.fromX}px`,
+                                  '--sweep-y': `${onlineSweep.sweepTargetVector.fromY}px`,
+                                } as React.CSSProperties)
+                              : undefined
+                          }
                           className={`relative w-32 h-40 flex items-center justify-center ${
                             onlineSweep.phase === 'sweep'
                               ? onlineSweep.sweepTo === 'bottom'
@@ -3178,9 +3399,18 @@ export const TashTable: React.FC<TashTableProps> = ({
                                 ? 'animate-card-throw-bottom'
                                 : 'animate-card-throw-top'
                               : '';
+                            const flyStyle =
+                              isThrownTop && onlineSweep.throwOrigin
+                                ? ({
+                                    '--throw-x': `${onlineSweep.throwOrigin.fromX}px`,
+                                    '--throw-y': `${onlineSweep.throwOrigin.fromY}px`,
+                                    '--throw-rot': `${onlineSweep.throwOrigin.rot}deg`,
+                                  } as React.CSSProperties)
+                                : undefined;
                             return (
                               <div
                                 key={entry.uid}
+                                style={flyStyle}
                                 className={`absolute ${stackPosClass} ${flyClass}`}
                               >
                                 <MatchboxCard
@@ -3195,7 +3425,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                           })}
                         </div>
 
-                        <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
+                        <div className="px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
                           {onlineSweep.winnerName} +{onlineSweep.lootCount}
                         </div>
                       </>
@@ -3210,36 +3440,73 @@ export const TashTable: React.FC<TashTableProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="relative w-32 h-40 flex items-center justify-center">
-                        {activePile.length === 0 ? (
-                          <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" />
-                        ) : (
-                          activePile.slice(-3).map((entry, idx, arr) => {
-                            const fromTop = arr.length - 1 - idx;
-                            const stackPosClass =
-                              fromTop === 2
-                                ? '-translate-y-1.5 z-10'
-                                : fromTop === 1
-                                  ? '-translate-y-0.5 z-20'
-                                  : 'translate-y-0 z-30';
-                            const isFlyingTop =
-                              idx === arr.length - 1 && onlineFlyingCard?.uid === entry.uid;
-                            const flyClass = isFlyingTop
-                              ? onlineFlyingCard.side === 'bottom'
-                                ? 'animate-card-throw-bottom'
-                                : 'animate-card-throw-top'
-                              : '';
-                            return (
-                              <div
-                                key={entry.uid}
-                                className={`absolute ${stackPosClass} ${flyClass}`}
-                              >
-                                <MatchboxCard brand={entry.brand} size="lg" />
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
+                      <>
+                        <div
+                          ref={onlinePileRef}
+                          className="relative w-32 h-40 flex items-center justify-center"
+                        >
+                          {activePile.length === 0 ? (
+                            <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" />
+                          ) : (
+                            activePile.slice(-3).map((entry, idx, arr) => {
+                              const fromTop = arr.length - 1 - idx;
+                              const stackPosClass =
+                                fromTop === 2
+                                  ? '-translate-y-1.5 z-10'
+                                  : fromTop === 1
+                                    ? '-translate-y-0.5 z-20'
+                                    : 'translate-y-0 z-30';
+                              const isFlyingTop =
+                                idx === arr.length - 1 && onlineFlyingCard?.uid === entry.uid;
+                              const flyClass = isFlyingTop
+                                ? onlineFlyingCard.side === 'bottom'
+                                  ? 'animate-card-throw-bottom'
+                                  : 'animate-card-throw-top'
+                                : '';
+                              const flyStyle =
+                                isFlyingTop && onlineFlyingCard?.origin
+                                  ? ({
+                                      '--throw-x': `${onlineFlyingCard.origin.fromX}px`,
+                                      '--throw-y': `${onlineFlyingCard.origin.fromY}px`,
+                                      '--throw-rot': `${onlineFlyingCard.origin.rot}deg`,
+                                    } as React.CSSProperties)
+                                  : undefined;
+                              return (
+                                <div
+                                  key={entry.uid}
+                                  style={flyStyle}
+                                  className={`absolute ${stackPosClass} ${flyClass}`}
+                                >
+                                  <MatchboxCard brand={entry.brand} size="lg" />
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        {room.status === 'playing' &&
+                          room.ruleMode === 'classic' &&
+                          !onlineDecider &&
+                          activePile.length >= 1 &&
+                          room.players.filter((p) => p.cardCount > 0).length === 1 &&
+                          room.players.find((p) => p.cardCount > 0)?.id === playerId &&
+                          uid && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.unlock();
+                                void triggerOnlineThappa(room.code, uid).catch((err) =>
+                                  setOnlineError(
+                                    err instanceof Error ? err.message : 'Thappa failed.',
+                                  ),
+                                );
+                              }}
+                              className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] border border-[#FDE68A]/50 text-white font-display font-extrabold text-sm tracking-wide shadow-lg cursor-pointer transition-transform active:scale-95 animate-match-flash"
+                            >
+                              Thappa!
+                            </button>
+                          )}
+                      </>
                     )}
                   </div>
                 )}
@@ -3275,33 +3542,64 @@ export const TashTable: React.FC<TashTableProps> = ({
                   ) : isMinimalClassic ? (
                     <InteractiveCardGaddi
                       cardCount={mySeat?.cardCount ?? totalMyCards}
+                      topCard={onlineTopCard}
                       playerName={playerName}
                       canThrow={Boolean(isMyTurn && uid)}
                       isMixing={onlineMixupFlash}
-                      showMixup={Boolean(mySeat && mySeat.cardCount > 1 && uid)}
+                      showMixup={false}
+                      pileRef={onlinePileRef}
+                      gaddiRef={onlineGaddiRef}
                       onThrow={handleOnlinePlayMove}
-                      onMixup={() => {
-                        if (!uid) return;
-                        soundEngine.playShuffleRiffle();
-                        setOnlineMixupFlash(true);
-                        window.setTimeout(() => setOnlineMixupFlash(false), 620);
-                        void mixupOnlineDeck(room.code, uid).catch((err) =>
-                          setOnlineError(
-                            err instanceof Error ? err.message : 'Mixup failed.',
-                          ),
-                        );
-                      }}
+                      onMixup={() => undefined}
                     />
                   ) : null
                 ) : (
                   <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-bold text-[#F7F2E7]">{playerName}</div>
-                      <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
-                        {mySeat?.cardCount ?? totalMyCards}
+                    <div className="flex items-center gap-3">
+                      {(mySeat?.cardCount ?? totalMyCards) > 0 && (
+                        <div
+                          className={`relative w-11 h-16 flex items-center justify-center shrink-0 ${
+                            onlineMixupFlash ? 'animate-gaddi-shuffle-center' : ''
+                          }`}
+                        >
+                          <MatchboxCard
+                            brand={onlineTopCard || 'nandi_red'}
+                            faceDown={!onlineTopCard}
+                            size="xs"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <div className="text-sm font-bold text-[#F7F2E7]">{playerName}</div>
+                        <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
+                          {mySeat?.cardCount ?? totalMyCards}
+                        </div>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!onlineMem && (mySeat?.cardCount ?? 0) > 1 && uid && (
+                        <button
+                          type="button"
+                          disabled={onlineMixupFlash}
+                          onClick={() => {
+                            soundEngine.unlock();
+                            soundEngine.playShuffleRiffle();
+                            setOnlineMixupFlash(true);
+                            window.setTimeout(() => setOnlineMixupFlash(false), 620);
+                            void mixupOnlineDeck(room.code, uid).catch((err) =>
+                              setOnlineError(
+                                err instanceof Error ? err.message : 'Mixup failed.',
+                              ),
+                            );
+                          }}
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] text-sm font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                        >
+                          <Shuffle
+                            className={`w-4 h-4 text-[#F59E0B] ${onlineMixupFlash ? 'animate-spin' : ''}`}
+                          />
+                          <span>{onlineMixupFlash ? 'Mixing...' : 'Mixup'}</span>
+                        </button>
+                      )}
                       {room.hostId === playerId && (
                         <button
                           type="button"
@@ -3408,20 +3706,6 @@ export const TashTable: React.FC<TashTableProps> = ({
                   >
                     <span className="text-sm font-bold text-[#F7F2E7] truncate">{seat.name}</span>
                     <div className="flex items-center gap-2 shrink-0">
-                      {!activeLocalMem &&
-                        !seat.isBot &&
-                        !localDecider &&
-                        localStatus === 'playing' &&
-                        seat.deck.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleLocalMixupDeck(seatIdx)}
-                            className="px-2 py-1 rounded-lg bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] text-[11px] font-semibold text-[#FDE68A] flex items-center gap-1 cursor-pointer"
-                          >
-                            <Shuffle className="w-3 h-3 text-[#F59E0B]" />
-                            <span>Mixup</span>
-                          </button>
-                        )}
                       <span className="font-mono-num text-xl font-extrabold text-[#F59E0B]">
                         {activeLocalMem ? activeLocalMem.scores[seat.id] || 0 : seat.deck.length}
                       </span>
@@ -3478,10 +3762,19 @@ export const TashTable: React.FC<TashTableProps> = ({
               onCompleteResolve: handleLocalDeciderComplete,
             })
           ) : (
-            <div className="flex flex-col items-center justify-center py-6 min-h-[210px]">
+            <div className="flex flex-col items-center justify-center py-6 min-h-[210px] gap-4">
               {localSweep ? (
                 <>
                   <div
+                    ref={localPileRef}
+                    style={
+                      localSweep.sweepTargetVector
+                        ? ({
+                            '--sweep-x': `${localSweep.sweepTargetVector.fromX}px`,
+                            '--sweep-y': `${localSweep.sweepTargetVector.fromY}px`,
+                          } as React.CSSProperties)
+                        : undefined
+                    }
                     className={`relative w-32 h-40 flex items-center justify-center ${
                       localSweep.phase === 'sweep'
                         ? localSweep.sweepTo === 'bottom'
@@ -3507,9 +3800,18 @@ export const TashTable: React.FC<TashTableProps> = ({
                           ? 'animate-card-throw-bottom'
                           : 'animate-card-throw-top'
                         : '';
+                      const flyStyle =
+                        isThrownTop && localSweep.throwOrigin
+                          ? ({
+                              '--throw-x': `${localSweep.throwOrigin.fromX}px`,
+                              '--throw-y': `${localSweep.throwOrigin.fromY}px`,
+                              '--throw-rot': `${localSweep.throwOrigin.rot}deg`,
+                            } as React.CSSProperties)
+                          : undefined;
                       return (
                         <div
                           key={entry.uid}
+                          style={flyStyle}
                           className={`absolute ${stackPosClass} ${flyClass}`}
                         >
                           <MatchboxCard
@@ -3522,7 +3824,7 @@ export const TashTable: React.FC<TashTableProps> = ({
                     })}
                   </div>
 
-                  <div className="mt-3 px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
+                  <div className="px-3.5 py-1 rounded-full bg-[#F59E0B] text-[#0A1310] text-xs font-extrabold shadow-md animate-match-flash">
                     {localSweep.winnerName} +{localSweep.lootCount}
                   </div>
                 </>
@@ -3537,36 +3839,70 @@ export const TashTable: React.FC<TashTableProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="relative w-32 h-40 flex items-center justify-center">
-                  {centerPile.length === 0 ? (
-                    <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" />
-                  ) : (
-                    centerPile.slice(-3).map((entry, idx, arr) => {
-                      const fromTop = arr.length - 1 - idx;
-                      const stackPosClass =
-                        fromTop === 2
-                          ? '-translate-y-1.5 z-10'
-                          : fromTop === 1
-                            ? '-translate-y-0.5 z-20'
-                            : 'translate-y-0 z-30';
-                      const isFlyingTop =
-                        idx === arr.length - 1 && localFlyingCard?.uid === entry.uid;
-                      const flyClass = isFlyingTop
-                        ? localFlyingCard.side === 'bottom'
-                          ? 'animate-card-throw-bottom'
-                          : 'animate-card-throw-top'
-                        : '';
+                <>
+                  <div
+                    ref={localPileRef}
+                    className="relative w-32 h-40 flex items-center justify-center"
+                  >
+                    {centerPile.length === 0 ? (
+                      <div className="w-24 h-34 rounded-lg border-2 border-dashed border-[#F59E0B]/40 bg-[#0A1A13]/40" />
+                    ) : (
+                      centerPile.slice(-3).map((entry, idx, arr) => {
+                        const fromTop = arr.length - 1 - idx;
+                        const stackPosClass =
+                          fromTop === 2
+                            ? '-translate-y-1.5 z-10'
+                            : fromTop === 1
+                              ? '-translate-y-0.5 z-20'
+                              : 'translate-y-0 z-30';
+                        const isFlyingTop =
+                          idx === arr.length - 1 && localFlyingCard?.uid === entry.uid;
+                        const flyClass = isFlyingTop
+                          ? localFlyingCard.side === 'bottom'
+                            ? 'animate-card-throw-bottom'
+                            : 'animate-card-throw-top'
+                          : '';
+                        const flyStyle =
+                          isFlyingTop && localFlyingCard?.origin
+                            ? ({
+                                '--throw-x': `${localFlyingCard.origin.fromX}px`,
+                                '--throw-y': `${localFlyingCard.origin.fromY}px`,
+                                '--throw-rot': `${localFlyingCard.origin.rot}deg`,
+                              } as React.CSSProperties)
+                            : undefined;
+                        return (
+                          <div
+                            key={entry.uid}
+                            style={flyStyle}
+                            className={`absolute ${stackPosClass} ${flyClass}`}
+                          >
+                            <MatchboxCard brand={entry.brand} size="lg" />
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {localStatus === 'playing' &&
+                    ruleMode === 'classic' &&
+                    !localDecider &&
+                    centerPile.length >= 1 &&
+                    (() => {
+                      const alive = seats.filter((s) => s.deck.length > 0);
+                      if (alive.length !== 1 || alive[0].isBot) return null;
+                      const holderIdx = seats.findIndex((s) => s.id === alive[0].id);
+                      if (holderIdx < 0) return null;
                       return (
-                        <div
-                          key={entry.uid}
-                          className={`absolute ${stackPosClass} ${flyClass}`}
+                        <button
+                          type="button"
+                          onClick={() => handleLocalThappa(holderIdx)}
+                          className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#E03E24] hover:bg-[#C8321A] border border-[#FDE68A]/50 text-white font-display font-extrabold text-sm tracking-wide shadow-lg cursor-pointer transition-transform active:scale-95 animate-match-flash"
                         >
-                          <MatchboxCard brand={entry.brand} size="lg" />
-                        </div>
+                          Thappa!
+                        </button>
                       );
-                    })
-                  )}
-                </div>
+                    })()}
+                </>
               )}
             </div>
           )}
@@ -3608,23 +3944,52 @@ export const TashTable: React.FC<TashTableProps> = ({
             ) : isMinimalClassic && bottomSeat ? (
               <InteractiveCardGaddi
                 cardCount={bottomSeat.deck.length}
+                topCard={bottomSeat.deck[0] ?? null}
                 playerName={bottomSeat.name}
                 canThrow={canSwipeBottom}
                 isMixing={localMixupFlashId === bottomSeat.id}
-                showMixup={!bottomSeat.isBot && bottomSeat.deck.length > 1}
-                onThrow={() => executeLocalPlay(activeHumanSeatIdx)}
-                onMixup={() => handleLocalMixupDeck(activeHumanSeatIdx)}
+                showMixup={false}
+                pileRef={localPileRef}
+                gaddiRef={localGaddiRef}
+                onThrow={(origin) => executeLocalPlay(activeHumanSeatIdx, origin)}
+                onMixup={() => undefined}
               />
             ) : null
           ) : (
             <div className="bg-[#0B1712]/80 border border-[#243930] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-bold text-[#F7F2E7]">{mySeat?.name}</div>
-                <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
-                  {mySeat?.deck.length ?? totalMyCards}
+              <div className="flex items-center gap-3">
+                {(mySeat?.deck.length ?? 0) > 0 && (
+                  <div
+                    className={`relative w-11 h-16 flex items-center justify-center shrink-0 ${
+                      localMixupFlashId === mySeat?.id ? 'animate-gaddi-shuffle-center' : ''
+                    }`}
+                  >
+                    <MatchboxCard brand={mySeat?.deck[0] || 'nandi_red'} size="xs" />
+                  </div>
+                )}
+                <div>
+                  <div className="text-sm font-bold text-[#F7F2E7]">{mySeat?.name}</div>
+                  <div className="font-mono-num text-xl font-bold text-[#F59E0B]">
+                    {mySeat?.deck.length ?? totalMyCards}
+                  </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {!activeLocalMem && (mySeat?.deck.length ?? 0) > 1 && (
+                  <button
+                    type="button"
+                    disabled={localMixupFlashId === mySeat?.id}
+                    onClick={() => handleLocalMixupDeck(0)}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#162620] hover:bg-[#1E332B] border border-[#2E483D] hover:border-[#F59E0B]/60 text-[#FDE68A] text-sm font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                  >
+                    <Shuffle
+                      className={`w-4 h-4 text-[#F59E0B] ${
+                        localMixupFlashId === mySeat?.id ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>{localMixupFlashId === mySeat?.id ? 'Mixing...' : 'Mixup'}</span>
+                  </button>
+                )}
                 {totalMyCards > 0 && (
                   <button
                     type="button"

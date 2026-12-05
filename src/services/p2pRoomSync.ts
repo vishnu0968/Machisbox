@@ -58,6 +58,7 @@ export interface PlayDeltaPacket {
 export type GuestActionType =
   | 'play_card'
   | 'mixup_deck'
+  | 'decider_thappa'
   | 'decider_pick'
   | 'decider_shuffle'
   | 'decider_move'
